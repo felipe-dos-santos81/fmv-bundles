@@ -17,6 +17,7 @@ from fmvrun import dialog, paths
 from fmvrun.__main__ import main
 from fmvrun.families import GameNotStarted, wine
 from fmvrun.game import FileCheck, InputForm
+from fmvrun.lock import locked
 from fmvrun.prepare import prepare
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the fake Wine is a shell script")
@@ -136,7 +137,7 @@ def test_the_prefix_is_made_once(package):
     run(package)
     before = len(package.calls())
     run(package)
-    assert programs(package)[before:] == ["wine MDM.exe", "wineserver -w"]
+    assert programs(package)[before:] == ["wineserver -k0", "wine MDM.exe", "wineserver -w"]
 
 
 def change_fragment(package):
@@ -170,6 +171,35 @@ def test_a_running_game_is_not_ended(package, monkeypatch, answer, message):  # 
     monkeypatch.delenv("FAKE_K0")
     run(package)
     assert not save.exists() and "wineserver -k" not in programs(package)
+
+
+@pytest.mark.parametrize("answer, message", [("exit 0", "still running"), ("exit 2", "Wine could not be started")])
+def test_the_files_of_a_running_game_are_not_rebuilt(package, monkeypatch, answer, message):
+    run(package)
+    kept = put(package.state / "work/MDM/OTHER.DAT", b"written by the game")
+    use(package, replace(WINE, manifest_version=2))
+    monkeypatch.setenv("FAKE_K0", answer)
+    assert main([]) == 4
+    assert message in package.messages() and kept.exists()
+    monkeypatch.delenv("FAKE_K0")
+    run(package)
+    assert not kept.exists()
+
+
+@pytest.mark.parametrize("option", ["--prepare-only", "--print-command"])
+def test_options_need_no_wine_with_a_finished_prefix(package, option):
+    run(package)
+    shutil.rmtree(package.res / "runtime")
+    assert main([option]) == 0
+
+
+def test_a_running_launcher_is_named_before_its_game(package, monkeypatch):
+    run(package)
+    before = package.calls()
+    monkeypatch.setenv("FAKE_K0", "exit 0")
+    with locked(package.state):
+        assert main([]) == 3
+    assert "already starting or running" in package.messages() and package.calls() == before
 
 
 @pytest.mark.parametrize("change", [change_fragment, change_list, change_wine, forget])
@@ -596,6 +626,8 @@ def test_rosetta_comes_first(package, monkeypatch):
     monkeypatch.setattr(wine, "_check_rosetta", refuse)
     assert main([]) == 4
     assert "no Rosetta" in package.messages() and package.calls() == []
+    assert not (package.state / "work").exists()  # the game is not copied first
+    assert main(["--prepare-only"]) == 0
 
 
 # templates

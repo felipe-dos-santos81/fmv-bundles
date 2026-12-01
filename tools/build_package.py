@@ -35,7 +35,8 @@ WINE_RECIPES = {  # of who built it
              " (with the one patch that it adds)",
     "linux": "https://github.com/Kron4ek/Wine-Builds/blob/11.16/build_wine.sh",
 }
-WINE_UNUSED = ["mono", "gecko"]  # fmvrun always switches off mscoree and mshtml, the only ones that read them
+# fmvrun always switches off mscoree and mshtml, the only ones that read mono and gecko; compilers read include
+WINE_UNUSED = ["share/wine/mono", "share/wine/gecko", "include"]
 FOLDERS = {"scummvm": "runtime", "dosbox": "runtime", "wine": "runtime",
            "innoextract": "tools", "unshield": "tools", "cncddraw": "shims"}
 
@@ -63,11 +64,28 @@ Needs an x86_64 system with glibc 2.35 or newer.{more}
    "Run anyway".
 {more}""",
 }
+UPDATE = """
+To update, put your game into the new package's folder "game", or keep the old package. While the new folder is empty,
+the game in the old one is still used if the new package has the same fixes; if not, it asks for the game again.
+"""
 MORE = {
     ("macos", "wine"): " Wine is an Intel program, so this game also needs Rosetta there. To install it,\n"
                        "run this in Terminal:\n\n"
                        "   softwareupdate --install-rosetta",
     ("linux", "scummvm"): " Also needs SDL2 (Ubuntu and Debian: libsdl2-2.0-0).",
+    ("linux", "wine"): """ Wine also needs these 64-bit libraries of the system. Most
+desktops have them:
+
+- Fonts: libfreetype.so.6 and libfontconfig.so.1.
+- Window, X11: libX11.so.6 and libXext.so.6, and for all functions libXcomposite.so.1, libXcursor.so.1, libXfixes.so.3,
+  libXi.so.6, libXinerama.so.1, libXrandr.so.2, libXrender.so.1, libXxf86vm.so.1 and libxkbregistry.so.0.
+- Window, Wayland without X11: libwayland-client.so.0, libwayland-egl.so.1, libxkbcommon.so.0 and libxkbregistry.so.0.
+- Graphics: libEGL.so.1, libGL.so.1 and libvulkan.so.1.
+- Sound: libpulse.so.0 or libasound.so.2.
+- Wine's core: libgcc_s.so.1.
+
+The log of the last launch says that FreeType is missing, or EGL, OpenGL or Vulkan if they are used. Without the X11 and
+the Wayland libraries it says that no driver could be loaded. It does not name the other libraries, nor those for sound.""",
 }
 
 
@@ -210,8 +228,9 @@ def write_licenses(game, system, runtimes, built, wow64cpu, folder):
         if name == "wine":
             lines += [f"  build recipe: {WINE_RECIPES[system]}",
                       f"  the files in it, their licences and their sources: wine-{system}.txt"]
-            if system == "macos":
-                lines.append(f"  left out by fmv-bundles: {' and '.join(f'share/wine/{f}' for f in WINE_UNUSED)}")
+            unused = [path for path in WINE_UNUSED if (runtimes[name] / path).is_dir()]
+            if unused:
+                lines.append(f"  left out by fmv-bundles: {', '.join(unused)}")
     if wow64cpu:
         shutil.copytree(FAMILIES / "wine" / "wow64cpu", folder / "wow64cpu")
         lines += ["", "wow64cpu.dll (Wine's, changed by fmv-bundles; wow64cpu.dll.orig is the unchanged one)",
@@ -240,7 +259,7 @@ def write_texts(game, system, package):
         + "".join(f"- {form.label}\n" for form in game.inputs), encoding="utf-8")
     title, _, rest = (GAMES / game.id / "README.md").read_text(encoding="utf-8").partition("\n")
     start = START[system].format(id=game.id, name=name, more=MORE.get((system, game.family), ""))
-    (package / "README.txt").write_text(f"{title}\n\n## How to start\n\n{start}{rest}", encoding="utf-8")
+    (package / "README.txt").write_text(f"{title}\n\n## How to start\n\n{start}{UPDATE}{rest}", encoding="utf-8")
 
 
 def sign(app):
@@ -301,8 +320,8 @@ def build(game, system, runtimes, shims, launcher, out):
             copy_tree(folder, res / FOLDERS[name])
     if "wine" in runtimes:
         for unused in WINE_UNUSED:
-            if (res / "runtime" / "share" / "wine" / unused).is_dir():
-                shutil.rmtree(res / "runtime" / "share" / "wine" / unused)
+            if (res / "runtime" / unused).is_dir():
+                shutil.rmtree(res / "runtime" / unused)
     check_programs(runtimes, system, res)
     built = copy_shims(game, shims, res)
     if wow64cpu:

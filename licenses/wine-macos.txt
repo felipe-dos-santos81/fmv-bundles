@@ -85,7 +85,7 @@ xz (liblzma) | 5.6.4 | string | 0BSD | https://github.com/tukaani-project/xz/tre
 Zstandard | 1.5.6 | file name | BSD-3-Clause or GPL-2.0: used under BSD-3-Clause | https://github.com/facebook/zstd/tree/v1.5.6
 LZ4 | 1.10.0 | file name | BSD-2-Clause | https://github.com/lz4/lz4/tree/v1.10.0
 libpcap | 1.10.5 | string | BSD-3-Clause | https://github.com/the-tcpdump-group/libpcap/tree/libpcap-1.10.5
-SDL2 | 2.32.8 | string | zlib; HIDAPI and yuv2rgb BSD-3-Clause | https://github.com/libsdl-org/SDL/tree/release-2.32.8
+SDL2 | 2.32.8 | string | zlib; HIDAPI and yuv2rgb BSD-3-Clause; libm: Sun's permission notice | https://github.com/libsdl-org/SDL/tree/release-2.32.8
 MoltenVK | 1.4.0 | string | Apache-2.0 | https://github.com/KhronosGroup/MoltenVK/tree/v1.4.0
   in MoltenVK: SPIRV-Cross, SPIRV-Tools, SPIRV-Headers, Vulkan-Headers, cereal | the revisions that ExternalRevisions of the tag v1.4.0 names | | see their sections | see their sections
 Vulkan Loader | 1.4.350 | file name | Apache-2.0; cJSON MIT | https://github.com/KhronosGroup/Vulkan-Loader/tree/v1.4.350
@@ -97,7 +97,7 @@ MACPORTS' CHANGES TO THE LIBRARIES UNDER THE GPL OR LGPL (library | port, at a c
 The source of each library is the archive above with the patches of its port, which are in the folder files there. The
 Portfile has the build options. No file names the port's commit. It is taken from the version: where the port had that
 version over several commits, one is given, and the others are named if their patches differ.
-GnuTLS | https://github.com/macports/macports-ports/tree/d5351282f24640f3255a5203c062a32d8d519351/devel/gnutls (gnutls-devel 3.8.7.1; 3.8.7 was at 0150cde4fb924d8fb3472e8329555c0fc0fe6e4f, with the same patches) | patch-lib-system-certs.c.diff, implicit.patch; the Portfile also removes comment lines from lib/accelerated/x86/macosx/*.s
+GnuTLS | https://github.com/macports/macports-ports/tree/d5351282f24640f3255a5203c062a32d8d519351/devel/gnutls (gnutls-devel 3.8.7.1; 3.8.7 was at e680931a10512a04945069b4f1016697a314356c, whose Portfile has the same patches and the dependencies brotli and zstd, which the dylib links) | patch-lib-system-certs.c.diff, implicit.patch; the Portfile also removes comment lines from lib/accelerated/x86/macosx/*.s. The dylib records libunistring 8.0.0 (version 1.3), which MacPorts got on 2024-11-07, after gnutls-devel went to 3.8.8 on 2024-11-05, so the build is not a plain state of that tree
 Nettle, Hogweed | https://github.com/macports/macports-ports/tree/4bea2f14e34937ac3681d8d657290e2d9b1eaf1f/devel/nettle | no-fink.patch
 GMP | https://github.com/macports/macports-ports/tree/c50b7da948a9553dc28e24e1b0753e0ebf89fd75/devel/gmp | none
 libtasn1 | https://github.com/macports/macports-ports/tree/025a231e32e6489c8069a64310beae12e22883cd/devel/libtasn1 | none

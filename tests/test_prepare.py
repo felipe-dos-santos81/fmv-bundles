@@ -659,7 +659,8 @@ def test_kept_saves_are_on_the_disk_before_the_old_ones_go(env, monkeypatch):
 
 @pytest.mark.skipif(os.name == "nt", reason="folders are not synced")
 @pytest.mark.parametrize("code, folder, fails", [
-    (errno.EIO, False, True), (errno.EIO, True, True), (errno.EINVAL, True, False), (errno.ENOTSUP, True, False)])
+    (errno.EIO, False, True), (errno.EIO, True, True), (errno.EINVAL, True, False), (errno.ENOTSUP, True, False),
+    (errno.EBADF, True, False), (errno.EBADF, False, True)])
 def test_saves_that_cannot_be_written_to_the_disk(env, monkeypatch, code, folder, fails):
     put(run(env).work / "SAVE.SAV", b"mine")
 
@@ -683,7 +684,7 @@ def unsynced(env, monkeypatch):
     def start(folder=None):
         def fail(fd):
             if folder is None or os.fstat(fd).st_ino == folder.stat().st_ino:
-                raise OSError(errno.EBADF, os.strerror(errno.EBADF))
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
         monkeypatch.setattr(os, "fsync", fail)
     if os.name == "nt":
         pytest.skip("folders are not synced")
@@ -707,7 +708,7 @@ def test_old_work_is_kept_until_the_swap_is_on_the_disk(env, unsynced, monkeypat
             assert (env.state / "work.old" / "SAVE.SAV").read_bytes() == b"mine"
         with pytest.raises(CannotPrepare) as e:  # a rebuild needs the name
             run(env, replace(GAME, manifest_version=3))
-        assert str(env.state / "work.old") in str(e.value) and os.strerror(errno.EBADF) in str(e.value)
+        assert str(env.state / "work.old") in str(e.value) and os.strerror(errno.EIO) in str(e.value)
         assert run(env, NEWER) == p and (p.work / "SAVE.SAV").read_bytes() == b"later"
         m.setattr(os, "fsync", real)
         work = run(env, replace(GAME, manifest_version=3)).work

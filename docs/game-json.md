@@ -66,7 +66,7 @@ Files get the spelling of `patches`, else of `identify`, else the disc's; a sing
 | Field | Meaning |
 |---|---|
 | `innoextract` | The `setup_*.exe`, as in `identify`. Its `.bin` parts lie beside it |
-| `subdir` | Optional, `app` by default. The folder of the unpacked installer that becomes the working copy |
+| `subdir` | Optional, `app` by default. The folder of the unpacked installer that becomes the working copy. If it is given, it must be there |
 
 If the game has a `folder` form, the first of `subdir`, `app` and the top that passes its checks is taken, and the files get its spelling; if none passes, the installer is refused. Without one, the first that exists is taken. Other files of the installer are left out. Files that earlier steps wrote stay.
 

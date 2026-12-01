@@ -347,14 +347,17 @@ def test_wine_needs_the_texts_of_its_libraries(builder, wine, system):
         builder.build(system, wine, ["wine"])
 
 
-@pytest.mark.parametrize("system, recipe", [
-    ("macos", "https://github.com/Gcenx/macports-wine/tree/"), ("linux", "https://github.com/Kron4ek/Wine-Builds/")])
-def test_sources_of_wine(builder, wine, system, recipe):
+@pytest.mark.parametrize("system, recipe, unused", [
+    ("macos", "https://github.com/Gcenx/macports-wine/tree/", ["share/wine/mono", "share/wine/gecko"]),
+    ("linux", "https://github.com/Kron4ek/Wine-Builds/", ["include"])])
+def test_sources_of_wine(builder, wine, system, recipe, unused):
+    for path in unused:
+        put(builder.runtimes["wine"] / path / "a", b"")
     sources = (builder.build(system, wine, ["wine"]) / "licenses" / "SOURCES.txt").read_text(encoding="utf-8")
     assert "https://dl.winehq.org/wine/source/11.x/wine-11.16.tar.xz" in sources
     assert "https://github.com/wine-staging/wine-staging/archive/refs/tags/v11.16.tar.gz" in sources
     assert recipe in sources and f"wine-{system}.txt" in sources
-    assert ("mono" in sources) == (system == "macos")
+    assert f"  left out by fmv-bundles: {', '.join(unused)}\n" in sources
 
 
 def test_every_library_of_wine_has_a_notice(builder, wine):
@@ -414,12 +417,14 @@ def test_only_the_dll_of_cncddraw(builder, wine):
 
 
 @pytest.mark.parametrize("system", ["macos", "linux"])
-def test_no_mono_and_gecko(builder, wine, system):
+def test_no_mono_gecko_and_include(builder, wine, system):
     share = builder.runtimes["wine"] / "share" / "wine"
     for path in ("mono/wine-mono-1/a.dll", "gecko/wine-gecko-1-x86/b.dll", "fonts/arial.ttf"):
         put(share / path, b"")
+    put(builder.runtimes["wine"] / "include" / "wine" / "windows" / "windows.h", b"")
     runtime = resources(builder.build(system, wine, ["wine"]), system) / "runtime"
     assert listing(runtime / "share" / "wine") == {"fonts", "fonts/arial.ttf"}
+    assert not (runtime / "include").exists()
     assert (share / "mono" / "wine-mono-1" / "a.dll").is_file()
 
 
@@ -503,7 +508,7 @@ def test_sources_are_of_the_pinned_versions():
     ("macos", "xattr -dr com.apple.quarantine"), ("linux", "glibc 2.35"), ("windows", "SmartScreen")])
 def test_readme(builder, system, said):
     text = (builder.build(system) / "README.txt").read_text(encoding="utf-8")
-    assert said in text and "The first one." in text
+    assert said in text and "To update" in text and "The first one." in text
     assert (system == "macos") == ("xattr" in text)
 
 
@@ -518,6 +523,13 @@ def test_rosetta_is_named_for_wine_games(builder, wine):
 def test_rosetta_is_not_named_elsewhere(builder, wine, system, family):
     package = builder.build(system, replace(wine, family=family), [family])
     assert "osetta" not in (package / "README.txt").read_text(encoding="utf-8")
+
+
+def test_libraries_are_named_for_wine_games_on_linux(builder, wine):
+    text = (builder.build("linux", wine, ["wine"]) / "README.txt").read_text(encoding="utf-8")
+    for name in ("libfreetype.so.6", "libX11.so.6", "libwayland-client.so.0", "libpulse.so.0", "libasound.so.2"):
+        assert name in text
+    assert "log" in text and "SDL2" not in text
 
 
 def test_put_your_game_here(builder):

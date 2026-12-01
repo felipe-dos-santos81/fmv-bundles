@@ -304,5 +304,5 @@
   ],
   "patches": [],
   "writable": [],
-  "family_config": {"dir": "CrimePatrol", "exe": "CP.exe", "overrides": "dinput8=n,b", "dlls": {"dinput8.dll": "CrimePatrol/dinput8.dll"}}
+  "family_config": {"dir": "CrimePatrol", "exe": "CP.exe", "overrides": "dinput8=n,b", "dlls": {"dinput8.dll": "CrimePatrol/dinput8.dll"}, "wait_wineserver": true}
 }

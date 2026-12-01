@@ -2,7 +2,7 @@ THIRD-PARTY LICENCES: Wine 11.16 with wine-staging, Linux (x86_64)
 
 This is about the Wine of this package, which is in the folder runtime. It comes from this archive of Kron4ek:
   wine-11.16-staging-amd64-wow64.tar.xz (SHA-256 746d3d571e474a7a603e084a0d35649699c3d5c98e5ea3e9994e1e5fa693af92)
-It is unchanged.
+fmv-bundles leaves one folder out, include, because its games never use it. The rest is unchanged.
 
 Wine and wine-staging are under the GNU Lesser General Public License, version 2.1 or later. Where the source is:
   Wine 11.16: https://dl.winehq.org/wine/source/11.x/wine-11.16.tar.xz

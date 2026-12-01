@@ -45,6 +45,27 @@ def check_state(state: Path) -> None:
         raise GameNotStarted(f"This folder was not made by this package. It was not changed:\n{real}")
 
 
+def _programs(res):
+    return [str(res / "runtime" / "bin" / name) for name in ("wine", "wineserver")]
+
+
+def _check_not_running(env, wineserver):
+    status = _run([wineserver, "-k0"], env, stdout=subprocess.DEVNULL)  # asks, and ends nothing
+    if status == 0:
+        raise GameNotStarted("The game is still running. Close it, then start it again.\n\n"
+                             "If you cannot see it, restart the computer.")
+    if status != 1:  # it did not answer
+        raise GameNotStarted(f"Wine could not be started:\n{wineserver}\n\nIt ended with status {status}.")
+
+
+def check_launch(state: Path, res: Path) -> None:
+    """Refuse what cannot start, before the game's files are copied or replaced."""
+    _check_rosetta()
+    bottle = state / "bottle"
+    if (bottle / ".fmv-ready").exists():  # a game whose launcher was killed can still run in it
+        _check_not_running({"WINEPREFIX": str(bottle)}, _programs(res)[1])
+
+
 def _delete_bottle(bottle, env, wineserver):
     check_state(bottle.parent)
     if bottle.is_dir() and not bottle.is_symlink():
@@ -53,12 +74,7 @@ def _delete_bottle(bottle, env, wineserver):
         if not ready.exists():  # only a setup that was cut short can run
             _run([wineserver, "-k"], env, stdout=subprocess.DEVNULL)
         else:
-            status = _run([wineserver, "-k0"], env, stdout=subprocess.DEVNULL)  # asks, and ends nothing
-            if status == 0:
-                raise GameNotStarted("The game is still running. Close it, then start it again.\n\n"
-                                     "If you cannot see it, restart the computer.")
-            if status != 1:  # it did not answer
-                raise GameNotStarted(f"Wine could not be started:\n{wineserver}\n\nIt ended with status {status}.")
+            _check_not_running(env, wineserver)
         ready.unlink(missing_ok=True)  # first, in case the deletion is cut short
     _remove(bottle)
 
@@ -125,7 +141,7 @@ def _add_files(p, res, bottle):
 
 def command(p: Prepared, res: Path) -> Launch:
     config = p.game.family_config
-    wine, wineserver = (str(res / "runtime" / "bin" / name) for name in ("wine", "wineserver"))
+    wine, wineserver = _programs(res)
     bottle = p.state / "bottle"
     folder = bottle / "drive_c" / config["dir"]
     env = {"WINEPREFIX": str(bottle), "WINEDLLOVERRIDES": NO_PROMPTS, "WINEDEBUG": "fixme-all"}
@@ -135,6 +151,6 @@ def command(p: Prepared, res: Path) -> Launch:
         # Wine follows the links in its folder unless PWD names it: the game would not run in C:\<dir>
         env={**env, "WINEDLLOVERRIDES": ";".join(overrides), "PWD": str(folder)},
         cwd=folder,
-        before=[_clean_environment, _check_rosetta, partial(_make_bottle, p, res, bottle, env, wine, wineserver),
+        before=[_clean_environment, partial(_make_bottle, p, res, bottle, env, wine, wineserver),
                 partial(_set_links, p, bottle), partial(_add_files, p, res, bottle)],
         after=[[wineserver, "-w"]] if config.get("wait_wineserver") else [])

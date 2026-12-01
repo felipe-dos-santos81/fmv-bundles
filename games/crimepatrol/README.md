@@ -10,7 +10,7 @@ Copy the contents of the disc into `game/`: the folder that holds `CP.exe`, or o
 
 `CP.exe` must be the original. A copy that was changed is refused as another edition.
 
-The game runs from a working copy, so it needs its size on the disk twice.
+The game runs from a working copy, so it needs its size on the disk twice, and three times for a short while when a new version of the package makes that copy again.
 
 ## Settings, saves and log
 
@@ -53,6 +53,4 @@ The game uses the desktop pointer and never holds it in the window, so the sight
 
 | macOS | Linux | Windows |
 |---|---|---|
-| untested | untested | untested |
-
-There is no Windows package.
+| untested | untested | no package |

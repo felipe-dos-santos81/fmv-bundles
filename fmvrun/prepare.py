@@ -116,7 +116,7 @@ def _sync(path):
         try:
             os.fsync(fd)
         except OSError as e:
-            if e.errno not in (errno.EINVAL, errno.ENOTSUP):  # some file systems cannot do it for folders
+            if e.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EBADF):  # some file systems cannot do it for folders
                 raise
         finally:
             os.close(fd)

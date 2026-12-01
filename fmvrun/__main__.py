@@ -103,10 +103,12 @@ def _launch(p, launch):
 def _prepare_and_launch(game, args):
     launching = not (args.prepare_only or args.print_command)
     res = resource_dir()
+    family = native if (game.family, system()) == ("wine", "windows") else FAMILIES[game.family]
+    if launching and family is wine:
+        wine.check_launch(state_dir(game.state_name), res)
     with contextlib.redirect_stdout(sys.stderr):  # a patch script may print
         p = prepare(game, package_dir() / "game", res, _progress,
                     (lambda: notify_preparing(game.name)) if launching else None)
-    family = native if (game.family, system()) == ("wine", "windows") else FAMILIES[game.family]
     launch = family.command(p, res)
     if args.print_command:
         print(json.dumps(launch.argv))

@@ -28,7 +28,7 @@ Run each package for the owner's Mac and for one other system, with your own cop
   - The bullet strip is drawn and changes with each shot. In Who Shot Johnny Rock? it is blank while the window is in the background; in the Mad Dogs it must be drawn. Crime Patrol's display must not be white.
   - Keys 1 and 2 change the size of the window. With 1 the picture is 4:3; with 2 only if the screen is larger than 1280x960 and its window frame. Write down the size of the screen and of the picture.
   - Who Shot Johnny Rock?: the end of the warehouse. The program asks for `Warehouse/warehouseend.MPG`, and the copy that was checked has only `warehouseend.mpeg`. Write down what happens there. Do not rename the file.
-  - Close the window. No `winedevice.exe` or `wineserver` is left. Crime Patrol is the one game that does not wait for Wine to close: look twice there.
+  - Close the window. No `winedevice.exe` or `wineserver` is left.
   - The log has no `page fault on read access to 00002DC1` or `00002EC5`, `call_seh_handlers invalid frame` or `nested exception`. Start each game five times on macOS.
   - None of these games was run from a package yet, or on Linux at all.
 - Linux, all ScummVM games: the ScummVM build was started under a virtual display on an arm64 machine, up to the games' first screens. Gameplay, sound and saving were not tested there, and the x86_64 build was not run at all. On a system without SDL2: a dialog says that the game did not start and names the log, and the log says that SDL2 is missing.
