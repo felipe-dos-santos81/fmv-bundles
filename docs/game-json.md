@@ -8,7 +8,7 @@ One file per game, read by `fmvrun/game.py`. Every field is required unless mark
 |---|---|
 | `id` | Short name, as in `games/<id>` |
 | `name` | Name shown to the player |
-| `state_name` | Name of the folder that holds the player's settings, saves and working copy |
+| `state_name` | Name of the folder that holds the player's settings, saves and working copy: `<Name> (fmv-bundles)`, unique |
 | `family` | `scummvm`, `dosbox`, `wine` or `native` |
 | `systems` | Systems the game is packaged for: `macos`, `linux`, `windows`. May be empty |
 | `edition` | The edition that works, shown when another one is refused |
@@ -24,7 +24,7 @@ One file per game, read by `fmvrun/game.py`. Every field is required unless mark
 |---|---|
 | `form` | `folder`, `gog-installer` or `images` |
 | `label` | Short description shown to the player |
-| `identify` | Files that must all match. At least one. `tools/make_manifest.py` prints this list |
+| `identify` | Files that must all match. At least one. Only game data: no store metadata, manuals, or files that the game writes. `tools/make_manifest.py` prints this list |
 | `assemble` | Steps that build the working copy from this form. `[]` for a plain folder |
 
 ## File entry (`identify`)

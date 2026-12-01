@@ -1,0 +1,51 @@
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+import pytest
+
+from fmvrun.game import load_game
+
+FILES = sorted((Path(__file__).resolve().parent.parent / "games").glob("*/game.json"))
+GAMES = {f.parent.name: load_game(f) for f in FILES}
+
+# Another build or a folder that was played would be refused because of these.
+NOT_GAME_DATA = ["goggame*", "gog.ico", "*.hashdb", "*.log", "*.sav", "*readme*", "*manual*", "*eula*",
+                 "customer_support*"]
+# What ScummVM does not read, or the original program writes. Subtitles are .txt files in folders.
+NOT_READ_BY_SCUMMVM = [
+    "*.exe", "*.dll", "*.bat", "*.zip", "*.ico", "*.bmp", "*.pdf", "*.htm", "*.wri", "*.hlp", "*.err", "install.*",
+    "miditest.mid", "*.dig", "*.mdi", "*.lst", "*.raw", "disk.1", "tbyte11h",
+    "*.cfg", "*.ini", "*.dat", "tempmidi.xmi", "t7g.0*"]
+NAMED_BY_SCUMMVM = {"adl.drv", "mt32.drv"}
+
+
+def unwanted(path, family):
+    folder, _, name = path.lower().rpartition("/")
+    patterns = NOT_GAME_DATA + (NOT_READ_BY_SCUMMVM if family == "scummvm" else [])
+    return (any(fnmatchcase(name, p) for p in patterns)
+            or family == "scummvm" and (name.endswith(".drv") and name not in NAMED_BY_SCUMMVM
+                                        or name.endswith(".txt") and not folder))
+
+
+@pytest.mark.parametrize("game", GAMES.values(), ids=GAMES)
+def test_identify_holds_only_game_data(game):
+    assert [c.path for form in game.inputs for c in form.identify if unwanted(c.path, game.family)] == []
+
+
+@pytest.mark.parametrize("path", ["GOGGAME-1.info", "gog.ico", "README", "Readme.txt", "RESOURCE.CFG", "groovie2.ini",
+                                  "tmpscrn.dat", "t7g.009", "Manual.pdf", "VESA.DRV", "SIERRA.EXE"])
+def test_unwanted(path):
+    assert unwanted(path, "scummvm")
+
+
+@pytest.mark.parametrize("path", ["VERSION", "ADL.DRV", "RESMAP.000", "RESSCI.PAT", "En_sub/AT-at2_.txt", "ICONS.PH",
+                                  "FAT.AD", "SCRATCH1.ROL", "0.SCR", "MOVIES/1.VMD"])
+def test_wanted(path):
+    assert not unwanted(path, "scummvm")
+
+
+def test_state_names():
+    names = [game.state_name for game in GAMES.values()]
+    assert names and all(name.endswith(" (fmv-bundles)") for name in names)  # never a hand-made bundle's folder
+    assert len({name.lower() for name in names}) == len(names)
+    assert not set("".join(names)) & set('<>:"/\\|?*')  # not allowed on Windows

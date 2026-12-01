@@ -21,13 +21,13 @@ They are in one folder. Delete it to reset the game; that deletes the saves too.
 
 | System | Folder |
 |---|---|
-| macOS | `~/Library/Application Support/Phantasmagoria2` |
-| Linux | `~/.local/share/Phantasmagoria2` (`$XDG_DATA_HOME/Phantasmagoria2` if that variable is set) |
-| Windows | `%LOCALAPPDATA%\Phantasmagoria2` |
+| macOS | `~/Library/Application Support/Phantasmagoria 2 (fmv-bundles)` |
+| Linux | `~/.local/share/Phantasmagoria 2 (fmv-bundles)` (`$XDG_DATA_HOME/Phantasmagoria 2 (fmv-bundles)` if that variable is set) |
+| Windows | `%LOCALAPPDATA%\Phantasmagoria 2 (fmv-bundles)` |
 
 - `saves`: the saves. To keep playing from a previous ScummVM setup, copy its save files here.
 - `scummvm.ini`: the settings, created at the first launch. Edit it only while the game is closed.
-- `Phantasmagoria2.log`: the log of the last launch.
+- `Phantasmagoria 2 (fmv-bundles).log`: the log of the last launch.
 
 ## Known limits
 

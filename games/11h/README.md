@@ -16,13 +16,13 @@ They are in one folder. Delete it to reset the game; that deletes the saves too.
 
 | System | Folder |
 |---|---|
-| macOS | `~/Library/Application Support/The 11th Hour` |
-| Linux | `~/.local/share/The 11th Hour` (`$XDG_DATA_HOME/The 11th Hour` if that variable is set) |
-| Windows | `%LOCALAPPDATA%\The 11th Hour` |
+| macOS | `~/Library/Application Support/The 11th Hour (fmv-bundles)` |
+| Linux | `~/.local/share/The 11th Hour (fmv-bundles)` (`$XDG_DATA_HOME/The 11th Hour (fmv-bundles)` if that variable is set) |
+| Windows | `%LOCALAPPDATA%\The 11th Hour (fmv-bundles)` |
 
 - `saves`: the saves. To keep playing from a previous ScummVM setup, copy its save files here.
 - `scummvm.ini`: the settings, created at the first launch. Edit it only while the game is closed.
-- `The 11th Hour.log`: the log of the last launch.
+- `The 11th Hour (fmv-bundles).log`: the log of the last launch.
 
 ## Known limits
 

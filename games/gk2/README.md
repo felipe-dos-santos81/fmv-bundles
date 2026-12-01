@@ -21,13 +21,13 @@ They are in one folder. Delete it to reset the game; that deletes the saves too.
 
 | System | Folder |
 |---|---|
-| macOS | `~/Library/Application Support/Gabriel-Knight2` |
-| Linux | `~/.local/share/Gabriel-Knight2` (`$XDG_DATA_HOME/Gabriel-Knight2` if that variable is set) |
-| Windows | `%LOCALAPPDATA%\Gabriel-Knight2` |
+| macOS | `~/Library/Application Support/Gabriel Knight 2 (fmv-bundles)` |
+| Linux | `~/.local/share/Gabriel Knight 2 (fmv-bundles)` (`$XDG_DATA_HOME/Gabriel Knight 2 (fmv-bundles)` if that variable is set) |
+| Windows | `%LOCALAPPDATA%\Gabriel Knight 2 (fmv-bundles)` |
 
 - `saves`: the saves. To keep playing from a previous ScummVM setup, copy its save files here.
 - `scummvm.ini`: the settings, created at the first launch. Edit it only while the game is closed.
-- `Gabriel-Knight2.log`: the log of the last launch.
+- `Gabriel Knight 2 (fmv-bundles).log`: the log of the last launch.
 
 ## Known limits
 

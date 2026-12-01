@@ -1,7 +1,7 @@
 {
   "id": "t7g",
   "name": "The 7th Guest",
-  "state_name": "The 7th Guest",
+  "state_name": "The 7th Guest (fmv-bundles)",
   "family": "scummvm",
   "systems": ["macos", "linux", "windows"],
   "edition": "The 7th Guest: 25th Anniversary Edition, GOG Windows release",
@@ -2305,7 +2305,6 @@
         {"path": "rob.gjd", "size": 47668},
         {"path": "script.grv", "size": 16659, "sha256": "17eefc60a0853660ab191c33a778ed16961aa0f88d1ff0bdf5deb96f64b347bf"},
         {"path": "sphinx.fnt", "size": 11112},
-        {"path": "t7g.009", "size": 1024},
         {"path": "track2.ogg", "size": 11868261},
         {"path": "xmi.rl", "size": 1420}
       ],
