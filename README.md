@@ -1,6 +1,6 @@
 # fmv-bundles
 
-Packages that start old FMV adventure games in a window on a modern computer. Each package holds a game engine (ScummVM or DOSBox), a small launcher, and fixes that were worked out for one game.
+Packages that start old FMV adventure games in a window on a modern computer. Each package holds a game engine (ScummVM, DOSBox or Wine), a small launcher, and fixes that were worked out for one game.
 
 ## What this is not
 
@@ -12,13 +12,17 @@ Packages that start old FMV adventure games in a window on a modern computer. Ea
 
 | Game | Id | Engine | Release |
 |---|---|---|---|
-| Phantasmagoria | `phantasmagoria` | ScummVM | planned for the first release |
-| Phantasmagoria 2: A Puzzle of Flesh | `phantasmagoria2` | ScummVM | planned for the first release |
-| The 7th Guest | `t7g` | ScummVM | planned for the first release |
-| The 11th Hour | `11h` | ScummVM | planned for the first release |
-| The Beast Within: A Gabriel Knight Mystery (Gabriel Knight 2) | `gk2` | ScummVM | planned for the first release |
+| Phantasmagoria | `phantasmagoria` | ScummVM | released (v0.1.0) |
+| Phantasmagoria 2: A Puzzle of Flesh | `phantasmagoria2` | ScummVM | released (v0.1.0) |
+| The 7th Guest | `t7g` | ScummVM | released (v0.1.0) |
+| The 11th Hour | `11h` | ScummVM | released (v0.1.0) |
+| The Beast Within: A Gabriel Knight Mystery (Gabriel Knight 2) | `gk2` | ScummVM | released (v0.1.0) |
 | Ripper | `ripper` | DOSBox | not released yet: the patch files are not added |
-| The X-Files, Black Dahlia, Crime Patrol, Who Shot Johnny Rock?, Mad Dog McCree, Mad Dog II | | Wine | not released yet; planned, with no date |
+| Crime Patrol | `crimepatrol` | Wine (macOS, Linux) | packaged, not tested yet |
+| Who Shot Johnny Rock? | `johnnyrock` | Wine (macOS, Linux) | packaged, not tested yet |
+| Mad Dog McCree | `maddog` | Wine (macOS, Linux) | packaged, not tested yet |
+| Mad Dog II: The Lost Gold | `maddog2` | Wine (macOS, Linux) | packaged, not tested yet |
+| The X-Files, Black Dahlia | | Wine | not released yet; planned, with no date |
 
 Each game has a `games/<id>/README.md` with the edition that works, how to supply your files, and its known limits.
 
@@ -29,9 +33,12 @@ Each game has a `games/<id>/README.md` with the edition that works, how to suppl
 3. Put your own copy of the game into the folder `game`. The file `PUT YOUR GAME HERE.txt` in it says what is accepted. If the copy is a wrong edition, the launcher says which edition works and which file differs.
 4. Start the game.
 
+To update, put your game into the new package's folder `game`, or keep the old package. While the new folder is empty, the game in the old one is still used if the new package has the same fixes; if not, it asks for the game again.
+
 ### macOS
 
 - Apple Silicon only. Intel Macs are not supported.
+- The Wine games also need Rosetta. To install it, run `softwareupdate --install-rosetta` in Terminal.
 - The app is not notarized, so macOS blocks it. In Terminal, run this with the path of the unpacked folder:
 
   `xattr -dr com.apple.quarantine "<the folder>"`
@@ -45,13 +52,25 @@ Each game has a `games/<id>/README.md` with the edition that works, how to suppl
 ### Linux
 
 - x86_64 only, with glibc 2.35 or newer (Ubuntu 22.04 or newer, or the same age).
-- The system must provide SDL2, plus libstdc++, libgcc, zlib, FreeType and libpng. The last four are on every desktop. SDL2 is not always there:
+- For the ScummVM games the system must provide SDL2, plus libstdc++, libgcc, zlib, FreeType and libpng. The last four are on every desktop. SDL2 is not always there:
 
   | System | Package |
   |---|---|
   | Debian, Ubuntu | `libsdl2-2.0-0` |
   | Fedora | `SDL2` (or `sdl2-compat`) |
 
+- For the Wine games the system must provide these 64-bit libraries (no 32-bit ones). Most desktops have them:
+
+  | For | Libraries |
+  |---|---|
+  | Wine's core | `libgcc_s.so.1` |
+  | Fonts | `libfreetype.so.6`, `libfontconfig.so.1` |
+  | Window, X11 | `libX11.so.6`, `libXext.so.6`; for all functions also `libXcomposite.so.1`, `libXcursor.so.1`, `libXfixes.so.3`, `libXi.so.6`, `libXinerama.so.1`, `libXrandr.so.2`, `libXrender.so.1`, `libXxf86vm.so.1`, `libxkbregistry.so.0` |
+  | Window, Wayland without X11 | `libwayland-client.so.0`, `libwayland-egl.so.1`, `libxkbcommon.so.0`, `libxkbregistry.so.0` |
+  | Graphics | `libEGL.so.1`, `libGL.so.1`, `libvulkan.so.1` |
+  | Sound | `libpulse.so.0` or `libasound.so.2` |
+
+  The log of the last launch says that FreeType is missing, or EGL, OpenGL or Vulkan if they are used. Without the X11 and the Wayland libraries it says that no driver could be loaded. It does not name the other libraries, nor those for sound.
 - With ScummVM on Linux, the music of The 7th Guest and The 11th Hour is the built-in AdLib sound only.
 
 ## Windowed, no mouse capture
@@ -68,7 +87,7 @@ Each game keeps them in one folder, named `<Game name> (fmv-bundles)`:
 | Linux | `~/.local/share/` (`$XDG_DATA_HOME` if it is an absolute path) |
 | Windows | `%LOCALAPPDATA%\` |
 
-The `saves` folder, `scummvm.ini` (or `dosbox.conf`) and the log of the last launch are in it. Deleting the folder resets the game and deletes the saves. The game's README has the details.
+The `saves` folder, `scummvm.ini` (or `dosbox.conf`) and the log of the last launch are in it; for a Wine game, the working copy of the game, Wine's own files and the log. Close the game before you edit `scummvm.ini`. Do not edit `dosbox.conf`: it is written again at every launch. Deleting the folder resets the game and deletes the saves. The game's README has the details.
 
 ## Status
 
@@ -81,8 +100,12 @@ Nobody has played a game with these packages yet. `untested` means exactly that.
 | The 7th Guest | untested | untested | untested |
 | The 11th Hour | untested | untested | untested |
 | Gabriel Knight 2 | untested | untested | untested |
+| Crime Patrol | untested | untested | no package |
+| Who Shot Johnny Rock? | untested | untested | no package |
+| Mad Dog McCree | untested | untested | no package |
+| Mad Dog II | untested | untested | no package |
 
-Ripper and the Wine games are not released. Their packages are not built.
+Ripper, The X-Files and Black Dahlia are not released. Their packages are not built.
 
 ## Report a result
 
@@ -97,7 +120,7 @@ pip install -e '.[dev]'
 pytest -q
 ```
 
-`tools/build_package.py` puts one package together from the frozen launcher, the runtimes pinned in `runtimes.json` (each with its SHA-256), and `games/<id>`. A macOS package can only be built on macOS. `docs/game-json.md` describes `games/<id>/game.json`. `docs/owner-checks.md` lists what to check on a real machine.
+`tools/build_package.py` puts one package together from the frozen launcher, the engines and tools pinned in `runtimes.json` (each with its SHA-256), and `games/<id>`. A macOS package can only be built on macOS. `docs/game-json.md` describes `games/<id>/game.json`. `docs/owner-checks.md` lists what to check on a real machine.
 
 ## Licence
 

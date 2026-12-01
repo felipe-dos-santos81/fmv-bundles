@@ -222,8 +222,8 @@ def test_read_error(package, monkeypatch):
     def fail(*args):
         raise OSError(5, "Input/output error", "A.EXE")
     monkeypatch.setattr(game_module, "_hash_differs", fail)
-    assert main(["--prepare-only"]) == 3
-    assert "Input/output error: 'A.EXE'" in package.messages()
+    assert main(["--prepare-only"]) == 2
+    assert "A.EXE: Input/output error" in package.messages()
 
 
 @pytest.mark.parametrize("text", [None, b"{", b"{}"])

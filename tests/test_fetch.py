@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -73,7 +74,14 @@ def pauses(monkeypatch):
 GOOD = b"the archive"
 
 
-class Broken(io.BytesIO):
+class Answer(io.BytesIO):
+    """length: what the server announces."""
+    def __init__(self, data, length=None):
+        super().__init__(data)
+        self.headers = {} if length is None else {"Content-Length": str(length)}
+
+
+class Broken(Answer):
     """Ends in the middle."""
     def read(self, size):
         data = super().read(4)
@@ -92,7 +100,7 @@ def download(monkeypatch, tmp_path):
             answer = answers.pop(0)
             if isinstance(answer, Exception):
                 raise answer
-            return answer if isinstance(answer, io.BytesIO) else io.BytesIO(answer)
+            return answer if isinstance(answer, Answer) else Answer(answer, len(answer))
         monkeypatch.setattr(urllib.request, "urlopen", urlopen)
         TOOLS["download"]("https://example.org/a", sha(GOOD), tmp_path / "a")
         return (tmp_path / "a").read_bytes(), answers
@@ -105,22 +113,44 @@ def test_download_is_tried_again(download, pauses):
     assert len(pauses) == 3 and 0 < pauses[0] < pauses[1] < pauses[2]
 
 
-def test_fourth_failure_is_the_last(download, pauses):
-    with pytest.raises(OSError, match="4"):
-        download(*(OSError(str(n)) for n in range(1, 6)))
+def test_retries_last_about_three_minutes(download, pauses):
+    with pytest.raises(OSError, match="6"):
+        download(*(OSError(str(n)) for n in range(1, 8)))
+    assert len(pauses) == 5 and pauses == sorted(set(pauses)) and 170 <= sum(pauses) <= 200
+
+
+def test_download_that_ends_short_is_tried_again(download, pauses):
+    assert download(*(Answer(GOOD[:4], len(GOOD)) for _ in range(3)), GOOD) == (GOOD, [])
     assert len(pauses) == 3
 
 
-def test_other_hash_is_tried_once_more(download, pauses):
-    assert download(b"short", GOOD) == (GOOD, [])
+def test_download_that_always_ends_short_is_not_called_a_mismatch(download):
+    with pytest.raises(OSError, match="only 4 of 11 bytes"):
+        download(*(Answer(GOOD[:4], len(GOOD)) for _ in range(6)))
+
+
+def status(code):
+    return urllib.error.HTTPError("https://example.org/a", code, "no", {}, io.BytesIO())
+
+
+@pytest.mark.parametrize("code", [408, 429, 500, 503])
+def test_status_that_may_pass_is_tried_again(download, pauses, code):
+    assert download(status(code), GOOD) == (GOOD, [])
     assert len(pauses) == 1
 
 
-@pytest.mark.parametrize("answers", [[b"x", b"x", GOOD], [b"x", OSError(), b"x", GOOD],
-                                     [OSError(), OSError(), OSError(), b"x", GOOD]])
-def test_other_hash_is_refused(download, pauses, answers):
+@pytest.mark.parametrize("code", [400, 401, 403, 404, 410])
+def test_other_client_error_is_final(download, pauses, capsys, code):
+    with pytest.raises(urllib.error.HTTPError):
+        download(status(code), GOOD)
+    assert pauses == [] and f"https://example.org/a: HTTPError: HTTP Error {code}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("answers", [[b"x", GOOD], [OSError(), b"x", GOOD], [Answer(b"x"), GOOD]])
+def test_other_hash_is_never_tried_again(download, pauses, answers):
     with pytest.raises(SystemExit, match=sha(b"x")):
         download(*answers)
+    assert len(pauses) == len(answers) - 2
 
 
 def test_failed_download_leaves_nothing(tmp_path, out):
@@ -162,6 +192,12 @@ def test_zip_never_leaves_its_folder(tmp_path, out):
         z.writestr("../../evil", "x")
     fetch(entry(tmp_path / "a.zip", "zip"), out / "runtime")
     assert os.listdir(out) == ["runtime"] and not (tmp_path / "evil").exists()
+
+
+def test_zip_with_a_symbolic_link_is_refused(tmp_path, out):
+    with pytest.raises(SystemExit, match="top/link.*symbolic link"):
+        fetch(entry(make_zip(tmp_path / "a.zip", file=0o100644, link=0o120777), "zip", "top"), out / "runtime")
+    assert os.listdir(out) == []
 
 
 def test_whole_archive(tmp_path, out):

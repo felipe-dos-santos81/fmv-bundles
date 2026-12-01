@@ -1,3 +1,5 @@
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -9,21 +11,27 @@ CHECK = Path(__file__).resolve().parent.parent / "tools" / "check_no_game_data.p
 
 @pytest.fixture
 def tmp_repo(tmp_path):
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    return tmp_path
+    """A repository that has the check in tools, as this one."""
+    repo = tmp_path / "repo"
+    (repo / "tools").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    shutil.copy(CHECK, repo / "tools")
+    return repo
 
 
 def git_add(repo):
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
 
 
-def run_check(repo):
-    return subprocess.run([sys.executable, str(CHECK)], cwd=repo, capture_output=True, text=True)
+def run_check(repo, cwd="."):
+    return subprocess.run([sys.executable, str(repo / "tools" / CHECK.name)], cwd=repo / cwd, capture_output=True,
+                          text=True)
 
 
 @pytest.mark.parametrize("name", ["x.GJD", "x.vmd", "x.rbt", "x.smk", "x.grv", "x.vdx", "x.ogg", "x.mp3", "x.wav",
-                                  "x.XMV", "x.img"])
+                                  "x.XMV", "x.img", ".exe", "data/.ISO"])
 def test_blocks_game_extension(tmp_repo, name):
+    (tmp_repo / "data").mkdir()
     (tmp_repo / name).write_bytes(b"1"); git_add(tmp_repo)
     assert run_check(tmp_repo).returncode == 1
 
@@ -44,3 +52,23 @@ def test_deleted_and_non_ascii_names_pass(tmp_repo):
     git_add(tmp_repo)
     (tmp_repo / "gone.txt").unlink()
     assert run_check(tmp_repo).returncode == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links")
+def test_blocks_a_dangling_link(tmp_repo):
+    (tmp_repo / "x.iso").symlink_to("/nowhere/x.iso"); git_add(tmp_repo)
+    assert run_check(tmp_repo).returncode == 1
+
+
+@pytest.mark.parametrize("cwd", ["tools", ".."])
+def test_checks_its_own_repository(tmp_repo, cwd):
+    (tmp_repo / "x.iso").write_bytes(b"1"); git_add(tmp_repo)
+    done = run_check(tmp_repo, cwd)
+    assert done.returncode == 1 and "not allowed: x.iso" in done.stderr
+
+
+def test_allowed_names(tmp_repo):
+    for name in ("Two words.icns", "words.icns", "a.icns"):
+        (tmp_repo / name).write_bytes(b"1")
+    (tmp_repo / "tools" / "allowed_binaries.txt").write_text("Two words.icns\n\na.icns\r\n"); git_add(tmp_repo)
+    assert run_check(tmp_repo).stderr.splitlines() == ["game data not allowed: words.icns"]

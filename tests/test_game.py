@@ -397,12 +397,82 @@ def test_resolve_looks_in_both_spellings_of_a_folder(folder):
     assert resolve(folder, "DATA/Y") == p
 
 
+# what cannot be read
+
+@pytest.fixture
+def lock():
+    """lock(path, mode) takes permissions away for the test."""
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("everything can be read")
+    locked = []
+    yield lambda path, mode=0: locked.append(path) or path.chmod(mode)
+    for path in reversed(locked):
+        path.chmod(0o700)
+
+
+def refusal(game, folder, error):
+    with pytest.raises(error) as e:
+        find_input(game, folder)
+    return message_for(e.value, game)
+
+
+@pytest.mark.parametrize("mode", [0, 0o400, 0o100])
+def test_unreadable_listed_folder_does_not_hide_a_later_form(game, folder, lock, mode):
+    put_game(folder)
+    put(folder / "DEMO1" / "A.DAT", b"x")
+    put(folder / "other.txt", b"")
+    lock(folder / "Movies", mode)
+    assert find_input(game, folder).form == game.inputs[2]
+
+
+def test_unreadable_listed_folder_is_named(game, folder, lock):
+    put_game(folder)
+    lock(folder / "Movies")
+    text = refusal(game, folder, WrongEdition)
+    assert "Movies/INTRO.AVI" in text and text.count(f"{folder / 'Movies'}: Permission denied") == 1
+
+
+def test_folder_that_cannot_be_searched_does_not_give_a_line_per_file(tmp_path, folder, lock):
+    def more(spec):
+        spec["inputs"][0]["identify"] += [{"path": f"Movies/{n}.AVI", "size": 1} for n in range(50)]
+    game = load(tmp_path, more)
+    put_game(folder)
+    for n in range(50):
+        put(folder / "Movies" / f"{n}.AVI", b"x")
+    lock(folder / "Movies", 0o400)
+    assert 1 <= refusal(game, folder, WrongEdition).count("Permission denied") < 5
+
+
+@pytest.mark.parametrize("mode", [0, 0o400, 0o100])
+@pytest.mark.parametrize("below", [".", "only"])
+def test_unreadable_only_folder_is_named(game, folder, lock, mode, below):
+    put_game(folder / below / "x" / "y")
+    put(folder / below / "setup.exe", b"else")
+    lock(folder / below, mode)
+    text = refusal(game, folder, NoGameFound)
+    assert str(folder / below) in text and "Permission denied" in text
+
+
+def test_file_that_cannot_be_read_is_named(game, folder, lock):
+    put_game(folder)
+    lock(folder / "RESMAP.000")
+    text = refusal(game, folder, WrongEdition)
+    assert "RESMAP.000 (could not be read)" in text and "Permission denied" in text
+
+
+def test_read_error_does_not_hide_a_later_form(game, folder, lock):
+    put_game(folder)
+    put(folder / "setup.exe", SETUP)
+    lock(folder / "RESMAP.000")
+    assert find_input(game, folder).form == game.inputs[1]
+
+
 # message_for
 
-@pytest.mark.parametrize("reason", ["missing", "size", "hash"])
+@pytest.mark.parametrize("reason", ["missing", "size", "hash", "unreadable"])
 def test_messages_differ_by_reason(game, reason):
-    others = {message_for(WrongEdition(game, "X.DAT", r), game) for r in ("missing", "size", "hash")}
-    assert message_for(WrongEdition(game, "X.DAT", reason), game) in others and len(others) == 3
+    others = {message_for(WrongEdition(game, "X.DAT", r), game) for r in ("missing", "size", "hash", "unreadable")}
+    assert message_for(WrongEdition(game, "X.DAT", reason), game) in others and len(others) == 4
 
 
 def test_message_for_other_errors(game):

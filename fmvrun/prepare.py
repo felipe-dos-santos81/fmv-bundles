@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -8,7 +9,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -105,6 +106,22 @@ def _copy(src, dst):
     dst.chmod(src.stat().st_mode & 0o777 | stat.S_IRUSR | stat.S_IWUSR)
 
 
+def _sync(path):
+    """Have the system write a file or the names in a folder to the disk now."""
+    if path.is_file():
+        with path.open("r+b") as f:
+            os.fsync(f.fileno())
+    elif os.name != "nt":  # Windows cannot open a folder
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        except OSError as e:
+            if e.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EBADF):  # some file systems cannot do it for folders
+                raise
+        finally:
+            os.close(fd)
+
+
 def _link_or_copy(src, dst):
     try:
         os.symlink(src, dst)
@@ -185,28 +202,44 @@ def _refuse_folder(work, target):
         raise CannotPrepare(work, f"A file cannot replace the folder {target}.")
 
 
-def _from_disc(step, found, work, res, progress):
-    label, path, target = step["from_disc"], step["path"], inside(work, step["to"])
-    disc = found.discs.get(label)
-    if disc is None:
-        raise CannotPrepare(work, f"There is no disc {label}.")
+def _step_names(found, step, path, label):
+    """The spelling, for link_tree and extract_all, of what a step puts below its "to"."""
     prefix, inner = f"{path}/" if path else "", "" if step["to"] == "." else f"{step['to']}/"
     names = {p[len(inner):].lower(): p[len(inner):] for p in found.patched if p.lower().startswith(inner.lower())}
     for check in found.form.identify:
         if check.disc == label and check.path.lower().startswith(prefix.lower()):
             names.setdefault(check.path[len(prefix):].lower(), check.path[len(prefix):])
-    skip = step.get("skip", [])
+    return names
+
+
+def _from_folder(root, path, step, found, work, label, where):
+    target, source = inside(work, step["to"]), resolve(root, path) if path else root
+    if source and source.is_dir():  # _fill_and_swap makes what is writable real
+        link_tree(source, target, (), _step_names(found, step, path, label), step.get("skip", []))
+    elif source:
+        _refuse_folder(work, target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _remove(target)
+        _link_or_copy(source.absolute(), target)
+    else:
+        raise CannotPrepare(work, f"{path} is not {where}.")
+
+
+def _from_game(step, found, work, res, progress):
+    _from_folder(found.root, step["from_game"], step, found, work, None, "in the game folder")
+
+
+STEPS["from_game"] = _from_game
+
+
+def _from_disc(step, found, work, res, progress):
+    label, path, target = step["from_disc"], step["path"], inside(work, step["to"])
+    prefix = f"{path}/" if path else ""
+    disc = found.discs.get(label)
+    if disc is None:
+        raise CannotPrepare(work, f"There is no disc {label}.")
     if disc.is_dir():
-        source = resolve(disc, path) if path else disc
-        if source and source.is_dir():
-            link_tree(source, target, (), names, skip)  # _fill_and_swap makes what is writable real
-        elif source:
-            _refuse_folder(work, target)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            _remove(target)
-            _link_or_copy(source.absolute(), target)
-        else:
-            raise CannotPrepare(work, f"{path} is not on the disc {label}.")
+        _from_folder(disc, path, step, found, work, label, f"on the disc {label}")
         return
     with closing(Disc(disc)) as image:
         if image.size(path) is not None:
@@ -214,7 +247,7 @@ def _from_disc(step, found, work, res, progress):
             progress(f"Copying {path}")
             image.copy(path, target)
         elif any(name.lower().startswith(prefix.lower()) for name, _ in image.files()):
-            image.extract_all(target, skip, progress, names, path)
+            image.extract_all(target, step.get("skip", []), progress, _step_names(found, step, path, label), path)
         else:
             raise CannotPrepare(work, f"{path} is not on the disc {label}.")
 
@@ -267,6 +300,10 @@ def _innoextract(game, step, found, work, res, progress):
         if status:
             last = "\n".join(output.splitlines()[-10:])
             raise CannotPrepare(work, f"{setup.name} could not be unpacked (status {status}).\n\n{last}")
+        for line in output.splitlines():  # -s leaves only warnings
+            progress(f"innoextract: {line}")
+        if "subdir" in step and not inside(Path(folder), step["subdir"]).is_dir():
+            raise CannotPrepare(work, f"{setup.name} did not unpack to a folder {step['subdir']}.")
         # GOG's installers have the game either in app or at the top, with other folders beside it
         places = [place for sub in dict.fromkeys((step.get("subdir", "app"), "app", "."))
                   if (place := inside(Path(folder), sub)).is_dir()]
@@ -333,16 +370,34 @@ def _keep_writable(old, new, patterns, patched):
     for rel in list(_writable(new, patterns)):
         if rel.lower() in replaced:
             (new / rel).unlink()
+    folders = set()
     for rel in kept:
         folder = _existing(new, PurePosixPath(rel).parts[:-1])
         folder.mkdir(parents=True, exist_ok=True)
-        _copy(old / rel, folder / PurePosixPath(rel).name)
+        file = folder / PurePosixPath(rel).name
+        _copy(old / rel, file)
+        _sync(file)  # the old one is deleted soon
+        folders.update(p for p in file.parents if p.is_relative_to(new))
+    for folder in folders:
+        _sync(folder)
+
+
+def _delete_old(state):
+    """Delete work.old, when it is sure that the work that replaced it is on the disk."""
+    old = state / "work.old"
+    if os.path.lexists(old):
+        _sync(state)
+        _remove(old)
 
 
 def _build(game, found, state, res, progress):
     try:
         _remove(state / "work.tmp")
-        _remove(state / "work.old")
+        try:
+            _delete_old(state)
+        except OSError as e:
+            raise CannotPrepare(state, "The copy before the last one could not be deleted. If the game works, delete "
+                                       f"it yourself and start again:\n{state / 'work.old'}\n\n{e}") from e
         _fill_and_swap(game, found, state, res, progress)
     except Exception:
         _try_remove(state / "work.tmp")  # it can fill the disk
@@ -353,7 +408,7 @@ def _fill_and_swap(game, found, state, res, progress):
     new, work, old = state / "work.tmp", state / "work", state / "work.old"
     progress("Preparing the game files")
     new.mkdir()
-    if found.form.form == "folder":
+    if found.form.form == "folder" and not any("from_game" in step for step in found.form.assemble):
         link_tree(found.root, new, _copied(game), _spelling(game, found.form))
     for step in found.form.assemble:
         _run_step(game, step, replace(found, patched=tuple(_patched(game))), new, res, progress)
@@ -368,15 +423,17 @@ def _fill_and_swap(game, found, state, res, progress):
     if work.is_dir():
         work.rename(old)
     new.rename(work)
-    _try_remove(old)
+    with suppress(OSError):  # a later launch tries again
+        _delete_old(state)
 
 
 def _recover(state):
     """Clean up after a prepare that was killed."""
     work, old = state / "work", state / "work.old"
     _try_remove(state / "work.tmp")
-    if work.exists():
-        _try_remove(old)
+    if work.exists():  # complete, and newer than work.old
+        with suppress(OSError):  # a later launch tries again
+            _delete_old(state)
     elif old.exists():
         (state / "prepared.json").unlink(missing_ok=True)  # a failed deletion may have left only a part of it
         old.rename(work)

@@ -39,4 +39,4 @@ DOSBox also makes a few empty folders in its own settings folder. Your own DOSBo
 
 | macOS | Linux | Windows |
 |---|---|---|
-| untested | untested | untested |
+| not released | not released | not released |

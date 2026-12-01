@@ -16,7 +16,7 @@ One file per game, read by `fmvrun/game.py`. Every field is required unless mark
 | `inputs` | Input forms the player may supply, tried in order |
 | `patches` | Patches applied to the working copy |
 | `writable` | Paths or patterns (`c/RIPPER/*.SAV`), relative to the working copy, that the game writes. Compared without case; `*` also matches `/`; a folder covers everything in it. They are copied, never linked, and kept when the working copy is rebuilt (patched files are not) |
-| `family_config` | Settings for the family's launcher. `scummvm`: `target` (ScummVM's game id). `dosbox`: nothing; the settings are `fixes/dosbox.conf`, which mounts each disc as `<volume label>.cue`; its input forms set `images_only`. `wine`: see below |
+| `family_config` | Settings for the family's launcher. `scummvm`: `target` (ScummVM's game id). `dosbox`: nothing. The settings are in `fixes/dosbox.conf`, which mounts each disc as `<volume label>.cue`. DOSBox needs images, so the input forms of a DOSBox game set `images_only` to `true`. `wine`: see below |
 
 ## Input form
 
@@ -59,12 +59,14 @@ Images lie in the game folder or in folders directly in it (`Disc 1/x.cue`). Nam
 
 Files get the spelling of `patches`, else of `identify`, else the disc's; a single file gets that of `to`. A folder adds to what earlier steps wrote and replaces nothing. A single file replaces a file, never a folder. From an image the files are copied; from a disc given as a folder they are linked, and copied if `writable` names them.
 
+`{"from_game": "<file or folder>", "to": "<path>", "skip": ["<pattern>"]}` puts the player's folder that holds the files of `identify`, or a file or folder of it (`from_game`: `""` for all of it), into the working copy, as `from_disc` does with a disc given as a folder. `to` and `skip` are as there. Without such a step, a `folder` form has all of the player's folder at the top of the working copy; with one, only what the steps put there.
+
 `{"innoextract": "<setup program>", "subdir": "<folder>"}` unpacks a GOG installer into the working copy.
 
 | Field | Meaning |
 |---|---|
 | `innoextract` | The `setup_*.exe`, as in `identify`. Its `.bin` parts lie beside it |
-| `subdir` | Optional, `app` by default. The folder of the unpacked installer that becomes the working copy |
+| `subdir` | Optional, `app` by default. The folder of the unpacked installer that becomes the working copy. If it is given, it must be there |
 
 If the game has a `folder` form, the first of `subdir`, `app` and the top that passes its checks is taken, and the files get its spelling; if none passes, the installer is refused. Without one, the first that exists is taken. Other files of the installer are left out. Files that earlier steps wrote stay.
 

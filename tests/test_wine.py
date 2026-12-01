@@ -1,6 +1,7 @@
 import configparser
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -16,6 +17,7 @@ from fmvrun import dialog, paths
 from fmvrun.__main__ import main
 from fmvrun.families import GameNotStarted, wine
 from fmvrun.game import FileCheck, InputForm
+from fmvrun.lock import locked
 from fmvrun.prepare import prepare
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the fake Wine is a shell script")
@@ -45,6 +47,7 @@ FAKE_WINE = r"""#!/bin/sh
 printf '%%s\n' "$(basename "$0") $*|$WINEPREFIX|$WINEDLLOVERRIDES|$WINEDEBUG|$PWD" >> '%s'
 echo "output of $1"
 [ "$1" = "$FAKE_FAIL" ] && exit 3
+[ "$1" = -k0 ] && eval "${FAKE_K0:-exit 1}"
 if [ "$1" = wineboot ]; then
   mkdir -p "$WINEPREFIX/dosdevices" "$WINEPREFIX/drive_c/windows/system32"
   ln -s / "$WINEPREFIX/dosdevices/d:"
@@ -67,7 +70,7 @@ def package(env, monkeypatch, tmp_path):
     monkeypatch.setenv("FMVRUN_RESOURCES", str(env.res))
     monkeypatch.setenv("FMVRUN_NO_DIALOG", "1")
     monkeypatch.setenv("FMVRUN_MESSAGE_FILE", str(tmp_path / "messages"))
-    for name in ("FAKE_FAIL", "FAKE_WAIT"):
+    for name in ("FAKE_FAIL", "FAKE_WAIT", "FAKE_K0"):
         monkeypatch.delenv(name, raising=False)
     (env.game_dir / "A.EXE").unlink()
     put(env.game_dir / "MDM" / "MDM.exe", b"OLD!")
@@ -134,7 +137,7 @@ def test_the_prefix_is_made_once(package):
     run(package)
     before = len(package.calls())
     run(package)
-    assert programs(package)[before:] == ["wine MDM.exe", "wineserver -w"]
+    assert programs(package)[before:] == ["wineserver -k0", "wine MDM.exe", "wineserver -w"]
 
 
 def change_fragment(package):
@@ -152,6 +155,51 @@ def change_wine(package):
 
 def forget(package):
     (package.bottle / ".fmv-ready").write_bytes(b"\xff")
+
+
+@pytest.mark.parametrize("answer, message", [
+    ("exit 0", "still running"), ("exit 127", "Wine could not be started"), ("exit 2", "Wine could not be started"),
+    ("kill -9 $$", "Wine could not be started")])
+def test_a_running_game_is_not_ended(package, monkeypatch, answer, message):  # its launcher was killed, so nothing holds the lock
+    run(package)
+    save = put(package.bottle / "drive_c/KEEP.SAV", b"save")
+    change_fragment(package)
+    monkeypatch.setenv("FAKE_K0", answer)
+    assert main([]) == 4
+    assert message in package.messages() and "wineserver -k" not in programs(package)
+    assert save.read_bytes() == b"save" and (package.bottle / ".fmv-ready").is_file()
+    monkeypatch.delenv("FAKE_K0")
+    run(package)
+    assert not save.exists() and "wineserver -k" not in programs(package)
+
+
+@pytest.mark.parametrize("answer, message", [("exit 0", "still running"), ("exit 2", "Wine could not be started")])
+def test_the_files_of_a_running_game_are_not_rebuilt(package, monkeypatch, answer, message):
+    run(package)
+    kept = put(package.state / "work/MDM/OTHER.DAT", b"written by the game")
+    use(package, replace(WINE, manifest_version=2))
+    monkeypatch.setenv("FAKE_K0", answer)
+    assert main([]) == 4
+    assert message in package.messages() and kept.exists()
+    monkeypatch.delenv("FAKE_K0")
+    run(package)
+    assert not kept.exists()
+
+
+@pytest.mark.parametrize("option", ["--prepare-only", "--print-command"])
+def test_options_need_no_wine_with_a_finished_prefix(package, option):
+    run(package)
+    shutil.rmtree(package.res / "runtime")
+    assert main([option]) == 0
+
+
+def test_a_running_launcher_is_named_before_its_game(package, monkeypatch):
+    run(package)
+    before = package.calls()
+    monkeypatch.setenv("FAKE_K0", "exit 0")
+    with locked(package.state):
+        assert main([]) == 3
+    assert "already starting or running" in package.messages() and package.calls() == before
 
 
 @pytest.mark.parametrize("change", [change_fragment, change_list, change_wine, forget])
@@ -287,8 +335,9 @@ def test_a_state_folder_that_links_to_another_one_is_refused(package, tmp_path):
     package.state.parent.mkdir(parents=True)
     package.state.symlink_to(tmp_path / "Black Dahlia")
     assert main([]) == 4
-    assert str(save.parents[1]) in package.messages()
+    assert str(save.parents[2]) in package.messages()
     assert save.read_bytes() == b"save" and package.calls() == []
+    assert os.listdir(save.parents[2]) == ["bottle"]  # it is refused before anything is written
 
 
 @pytest.mark.parametrize("name", ["Demo", "Demo (fmv-bundles) 2", "(fmv-bundles)", "Demo(fmv-bundles)"])
@@ -296,7 +345,7 @@ def test_a_prefix_in_another_state_folder_is_never_deleted(package, name):
     use(package, replace(WINE, state_name=name))
     save = put(paths.state_dir(name) / "bottle" / "drive_c" / "KEEP.SAV", b"save")
     assert main([]) == 4
-    assert str(save.parents[1]) in package.messages()
+    assert str(save.parents[2]) in package.messages()
     assert save.read_bytes() == b"save" and package.calls() == []
 
 
@@ -431,6 +480,35 @@ def test_dll_replaces_another_spelling(package):
     assert (package.game_dir / "MDM/PLAYER.DLL").read_bytes() == b"the game's"
 
 
+def from_game(package, **changes):
+    """WINE, whose input is the contents of a disc."""
+    (package.game_dir / "cd" / "MOVIE.AVI").unlink()
+    form = InputForm("folder", "the disc's contents", [FileCheck("MDM.exe", 4, sha(b"OLD!")), FileCheck("STATE.INI", 5)],
+                     [{"from_game": "", "to": "MDM"}])
+    config = {**CONFIG, "cd": None, "cd_label": None}
+    use(package, replace(WINE, inputs=[form], family_config=config, **changes))
+    (package.game_dir / "MDM").rename(package.game_dir.with_name("disc"))
+    shutil.rmtree(package.game_dir)
+    package.game_dir.with_name("disc").rename(package.game_dir)
+
+
+def test_dll_replaces_one_from_the_disc(package):
+    put(package.game_dir / "MDM" / "Player.dll", b"old")
+    from_game(package)
+    run(package)
+    assert [f.read_bytes() for f in (package.state / "work/MDM").iterdir() if f.suffix == ".dll"] == [b"player"]
+    assert (package.game_dir / "Player.dll").read_bytes() == b"old"
+
+
+def test_patched_program_is_another_edition(package):
+    put(package.game_dir / "MDM" / "MDM.exe", b"NEW!")
+    put(package.game_dir / "MDM" / "MDM.exe.orig", b"OLD!")
+    from_game(package)
+    assert main([]) == 2
+    assert "MDM.exe (has other contents)" in package.messages()
+    assert not (package.state / "work").exists()
+
+
 def test_dll_outside_the_working_copy_is_refused(package):
     use(package, configured(dlls={"player.dll": "../player.dll"}))
     assert main([]) == 3
@@ -485,6 +563,9 @@ def test_ddraw_ini_with_lines_of_the_game(package):
     "[DDraw]\nwindowed=false\nfullscreen=true\ndevmode=false\n",
     "[MDM]\nwindowed=false\nfullscreen=true\ndevmode=false\n",  # cnc-ddraw prefers the section of the program
     "[DEFAULT]\nwindowed=false\nfullscreen=true\ndevmode=false\n",
+    "[ddraw]\nrenderer=auto\n windowed=false\n\tfullscreen=true\n  devmode=false\n",
+    " [ddraw]\n renderer=auto\n\n  windowed=false\n  fullscreen=true\n  devmode=false\n",
+    "[MDM]\nmaxfps=1\n windowed=false\n fullscreen=true\n devmode=false\n",
 ])
 def test_a_game_cannot_leave_the_window_or_lock_the_mouse(package, text):
     put(package.res / "fixes" / "ddraw.ini", text.encode())
@@ -545,6 +626,8 @@ def test_rosetta_comes_first(package, monkeypatch):
     monkeypatch.setattr(wine, "_check_rosetta", refuse)
     assert main([]) == 4
     assert "no Rosetta" in package.messages() and package.calls() == []
+    assert not (package.state / "work").exists()  # the game is not copied first
+    assert main(["--prepare-only"]) == 0
 
 
 # templates

@@ -15,7 +15,9 @@ def _write_ddraw_ini(target, res):
     ini.optionxform = str
     ini.read_string((res / "fixes" / "ddraw.base.ini").read_text(encoding="utf-8"))
     always = {key: ini["ddraw"][key] for key in ALWAYS}
-    ini.read(res / "fixes" / "ddraw.ini", encoding="utf-8")  # the game's own lines, if it has any
+    own = res / "fixes" / "ddraw.ini"  # the game's own lines, if it has any
+    if own.is_file():  # an indented line would continue the value before it, but cnc-ddraw ignores the indent
+        ini.read_string("\n".join(map(str.strip, own.read_text(encoding="utf-8").splitlines())))
     for section in ini.sections():  # cnc-ddraw ignores the case, and prefers the section of the program
         for key in ini.options(section):
             if key.lower() in ALWAYS:

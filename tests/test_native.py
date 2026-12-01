@@ -84,6 +84,15 @@ def test_launch(package, monkeypatch, tmp_path):
     assert {p.name for p in (package.game_dir / "MDM").iterdir()} == {"MDM.exe"}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links")
+def test_a_moved_state_folder_is_accepted(package, tmp_path):  # there is no prefix
+    (tmp_path / "other disk").mkdir()
+    package.state.parent.mkdir(parents=True, exist_ok=True)
+    package.state.symlink_to(tmp_path / "other disk")
+    assert main_module.main(["--prepare-only"]) == 0
+    assert (tmp_path / "other disk" / "work" / "MDM" / "MDM.exe").read_bytes() == EXE
+
+
 def test_the_windowed_keys_are_enforced(package):
     put(package.state / "work" / "MDM" / "MDM.exe", EXE)
     put(package.state / "work" / "MDM" / "ddraw.ini", b"[ddraw]\nfullscreen=true\n")

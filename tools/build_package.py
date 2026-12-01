@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,13 @@ SOURCES = {
     "unshield": ["https://github.com/twogood/unshield/archive/refs/tags/1.6.2.tar.gz"],
     "cncddraw": ["https://github.com/FunkyFr3sh/cnc-ddraw/archive/refs/tags/v7.1.0.0.tar.gz"],
 }
+WINE_RECIPES = {  # of who built it
+    "macos": "https://github.com/Gcenx/macports-wine/tree/2850cf52657df9e66da354582006838e796e3d39/emulators/wine-devel"
+             " (with the one patch that it adds)",
+    "linux": "https://github.com/Kron4ek/Wine-Builds/blob/11.16/build_wine.sh",
+}
+# fmvrun always switches off mscoree and mshtml, the only ones that read mono and gecko; compilers read include
+WINE_UNUSED = ["share/wine/mono", "share/wine/gecko", "include"]
 FOLDERS = {"scummvm": "runtime", "dosbox": "runtime", "wine": "runtime",
            "innoextract": "tools", "unshield": "tools", "cncddraw": "shims"}
 
@@ -56,10 +64,28 @@ Needs an x86_64 system with glibc 2.35 or newer.{more}
    "Run anyway".
 {more}""",
 }
+UPDATE = """
+To update, put your game into the new package's folder "game", or keep the old package. While the new folder is empty,
+the game in the old one is still used if the new package has the same fixes; if not, it asks for the game again.
+"""
 MORE = {
-    ("macos", "wine"): " This game also needs Rosetta. To install it, run this in Terminal:\n\n"
+    ("macos", "wine"): " Wine is an Intel program, so this game also needs Rosetta there. To install it,\n"
+                       "run this in Terminal:\n\n"
                        "   softwareupdate --install-rosetta",
     ("linux", "scummvm"): " Also needs SDL2 (Ubuntu and Debian: libsdl2-2.0-0).",
+    ("linux", "wine"): """ Wine also needs these 64-bit libraries of the system. Most
+desktops have them:
+
+- Fonts: libfreetype.so.6 and libfontconfig.so.1.
+- Window, X11: libX11.so.6 and libXext.so.6, and for all functions libXcomposite.so.1, libXcursor.so.1, libXfixes.so.3,
+  libXi.so.6, libXinerama.so.1, libXrandr.so.2, libXrender.so.1, libXxf86vm.so.1 and libxkbregistry.so.0.
+- Window, Wayland without X11: libwayland-client.so.0, libwayland-egl.so.1, libxkbcommon.so.0 and libxkbregistry.so.0.
+- Graphics: libEGL.so.1, libGL.so.1 and libvulkan.so.1.
+- Sound: libpulse.so.0 or libasound.so.2.
+- Wine's core: libgcc_s.so.1.
+
+The log of the last launch says that FreeType is missing, or EGL, OpenGL or Vulkan if they are used. Without the X11 and
+the Wayland libraries it says that no driver could be loaded. It does not name the other libraries, nor those for sound.""",
 }
 
 
@@ -126,22 +152,23 @@ def copy_launcher(game, system, launcher, package):
 
 def check_programs(runtimes, system, res):
     """Stop if a program is not where fmvrun starts it."""
+    programs = []
     for name in runtimes:
         if FOLDERS[name] == "tools":
-            program = res / "tools" / (f"{name}.exe" if system == "windows" else name)
+            programs.append((name, res / "tools" / (f"{name}.exe" if system == "windows" else name)))
         elif name == "wine":
-            program = res / "runtime" / "bin" / "wine"
+            programs += [(name, res / "runtime" / "bin" / program) for program in ("wine", "wineserver")]
         elif FOLDERS[name] == "runtime":
-            program = runtime_program(res, name, system)
-        else:
-            continue
+            programs.append((name, runtime_program(res, name, system)))
+    for name, program in programs:
         if not program.is_file() or system != "windows" and not os.access(program, os.X_OK):
             sys.exit(f"--runtime {name}: no program, or it is not executable: {program.relative_to(res)}")
 
 
-def copy_shared_fixes(game, res):
+def copy_shared_fixes(game, system, res):
     """Add the Wine family's files that the game names and does not have itself."""
-    names = [*game.family_config.get("reg", []), *(["ddraw.base.ini"] if uses_cncddraw(game) else [])]
+    names = [*(game.family_config.get("reg", []) if system != "windows" else []),
+             *(["ddraw.base.ini"] if uses_cncddraw(game) else [])]
     for name in names:
         if (res / "fixes" / name).is_file():
             continue
@@ -183,7 +210,7 @@ def write_licenses(game, system, runtimes, built, wow64cpu, folder):
     if system == "linux":
         names.append("gcc-runtime")
     if "wine" in runtimes:
-        names.append(f"wine-{system}")  # of the libraries in that build
+        names.append(f"wine-{system}")  # of the files in that build
     if built:
         names.append("mingw-w64-runtime")
     if {"wsjrplay.dll", "dinput8.dll"} & set(built):
@@ -198,11 +225,30 @@ def write_licenses(game, system, runtimes, built, wow64cpu, folder):
         url = pinned.get(name, {}).get(system, {}).get("url", "built by fmv-bundles from the source")
         lines += ["", f"{name} ({FOLDERS[name]})", f"  taken from: {url}",
                   *(f"  source: {source}" for source in SOURCES[name])]
+        if name == "wine":
+            lines += [f"  build recipe: {WINE_RECIPES[system]}",
+                      f"  the files in it, their licences and their sources: wine-{system}.txt"]
+            unused = [path for path in WINE_UNUSED if (runtimes[name] / path).is_dir()]
+            if unused:
+                lines.append(f"  left out by fmv-bundles: {', '.join(unused)}")
     if wow64cpu:
-        shutil.copy(FAMILIES / "wine" / "wow64cpu" / "LICENSE", folder / "wow64cpu.txt")
-        lines += ["", "wow64cpu.dll (Wine's, changed)", "  source: families/wine/wow64cpu in the fmv-bundles repository"]
+        shutil.copytree(FAMILIES / "wine" / "wow64cpu", folder / "wow64cpu")
+        lines += ["", "wow64cpu.dll (Wine's, changed by fmv-bundles; wow64cpu.dll.orig is the unchanged one)",
+                  "  source: the folder wow64cpu here, built with the Wine source above"]
     lines += ["", "Licence texts are here and, for some programs, in their own folders."]
     (folder / "SOURCES.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def check_wine_notices(system, runtime):
+    """Stop if a library that is not Wine's own has no line in its licence file."""
+    notices = (LICENSES / f"wine-{system}.txt").read_text(encoding="utf-8").splitlines()
+    covered = {line.partition(" | ")[0] for line in notices}
+    for path in sorted(runtime.rglob("*")):
+        rel = path.relative_to(runtime).as_posix()
+        library = path.suffix == ".dylib" or ".so" in path.suffixes
+        wines = re.fullmatch(r"lib/wine/[^/]+-unix/(?!lib)[^/.]+\.so", rel)
+        if library and not wines and path.is_file() and not path.is_symlink() and rel not in covered:
+            sys.exit(f"licenses/wine-{system}.txt does not name {rel}")
 
 
 def write_texts(game, system, package):
@@ -213,7 +259,7 @@ def write_texts(game, system, package):
         + "".join(f"- {form.label}\n" for form in game.inputs), encoding="utf-8")
     title, _, rest = (GAMES / game.id / "README.md").read_text(encoding="utf-8").partition("\n")
     start = START[system].format(id=game.id, name=name, more=MORE.get((system, game.family), ""))
-    (package / "README.txt").write_text(f"{title}\n\n## How to start\n\n{start}{rest}", encoding="utf-8")
+    (package / "README.txt").write_text(f"{title}\n\n## How to start\n\n{start}{UPDATE}{rest}", encoding="utf-8")
 
 
 def sign(app):
@@ -246,6 +292,8 @@ def make_zip(package, archive):
 def build(game, system, runtimes, shims, launcher, out):
     if system == "macos" and not on_macos():
         sys.exit("a macOS package can only be made on macOS, which signs and archives it")
+    if game.family == "wine" and not game.family_config.get("dir"):
+        sys.exit(f"{game.id}: family_config has no dir")
     for name in needed_runtimes(game, system):
         if name not in runtimes or not runtimes[name].is_dir():
             sys.exit(f"{game.id} needs --runtime {name}=DIR")
@@ -258,18 +306,29 @@ def build(game, system, runtimes, shims, launcher, out):
     res = copy_launcher(game, system, launcher, package)
     res.mkdir(exist_ok=True)
     shutil.copy(GAMES / game.id / "game.json", res)
-    shutil.copytree(GAMES / game.id / "fixes", res / "fixes", ignore=shutil.ignore_patterns("__pycache__", "*.orig"))
-    copy_shared_fixes(game, res)
-    if system == "windows":  # opened by a player, one would change other programs
-        for fragment in (res / "fixes").rglob("*.reg"):
-            fragment.unlink()
+    left_out = ["__pycache__", "*.orig"]
+    if system == "windows":  # opened by a player, a .reg file would change other programs
+        left_out.append("*.[Rr][Ee][Gg]")
+    shutil.copytree(GAMES / game.id / "fixes", res / "fixes", ignore=shutil.ignore_patterns(*left_out))
+    copy_shared_fixes(game, system, res)
     for name, folder in runtimes.items():
-        copy_tree(folder, res / FOLDERS[name])
+        if FOLDERS[name] == "shims":  # cnc-ddraw's shaders and settings program are not used
+            (res / "shims").mkdir(exist_ok=True)
+            for dll in folder.glob("*.dll"):
+                shutil.copy(dll, res / "shims")
+        else:
+            copy_tree(folder, res / FOLDERS[name])
+    if "wine" in runtimes:
+        for unused in WINE_UNUSED:
+            if (res / "runtime" / unused).is_dir():
+                shutil.rmtree(res / "runtime" / unused)
     check_programs(runtimes, system, res)
     built = copy_shims(game, shims, res)
     if wow64cpu:
         replace_wow64cpu(shims, res)
     write_licenses(game, system, runtimes, built, wow64cpu, package / "licenses")
+    if "wine" in runtimes:
+        check_wine_notices(system, res / "runtime")
     write_texts(game, system, package)
     if system == "windows":
         make_zip(package, out / f"{package.name}.zip")
