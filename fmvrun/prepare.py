@@ -51,6 +51,13 @@ def _writing(state):
         raise CannotPrepare(state, e) from e
 
 
+def _existing(folder, parts):
+    """The folder below folder, with the spelling of what is there."""
+    for part in parts:
+        folder = resolve(folder, part) or folder / part
+    return folder
+
+
 def inside(work: Path, rel: str) -> Path:
     """The path that an assemble step or a patch names under work; refuses one that could leave it."""
     if rel == ".":
@@ -261,6 +268,21 @@ def _innoextract(game, step, found, work, res, progress):
         link_tree(source, work, names=_spelling(game, form), place=os.rename)
 
 
+def _from_fixes(step, found, work, res, progress):
+    source, target = inside(res / "fixes", step["from_fixes"]), inside(work, step["to"])
+    parts = PurePosixPath(step["to"]).parts
+    while os.path.lexists(old := _existing(work, parts)):  # in every spelling
+        if old.is_dir():
+            raise CannotPrepare(work, f"A file cannot replace the folder {old}.")
+        old.unlink()
+    folder = _existing(work, parts[:-1])
+    folder.mkdir(parents=True, exist_ok=True)
+    _copy(source, folder / target.name)
+
+
+STEPS["from_fixes"] = _from_fixes
+
+
 def _run_step(game, step, found, work, res, progress):
     steps = {**STEPS, "innoextract": partial(_innoextract, game)}
     handler = next((steps[key] for key in step if key in steps), None)
@@ -298,9 +320,7 @@ def _keep_writable(old, new, patterns, patched):
         if rel.lower() in replaced:
             (new / rel).unlink()
     for rel in kept:
-        folder = new
-        for part in PurePosixPath(rel).parts[:-1]:
-            folder = resolve(folder, part) or folder / part
+        folder = _existing(new, PurePosixPath(rel).parts[:-1])
         folder.mkdir(parents=True, exist_ok=True)
         _copy(old / rel, folder / PurePosixPath(rel).name)
 

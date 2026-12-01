@@ -1,14 +1,21 @@
+import hashlib
 import json
 import os
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from fmvrun.families import dosbox
+from fmvrun.game import load_game
 from fmvrun.images import Disc
+from fmvrun.prepare import prepare as prepare_game
+from fmvrun.prepare import run_patch
 
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLES = Path(os.environ.get("FMV_BUNDLES", "/mnt/sandisk/gog/fmv"))
@@ -91,3 +98,48 @@ def test_ripper_discs(tmp_path):
             assert size and (tmp_path / name).stat().st_size == size
         disc.close()
     assert labels == [f"RIPPER{number}" for number in range(1, 7)]
+
+
+RIPPER = BUNDLES / "Ripper.app" / "Contents" / "Resources"
+FROM_PATCHES = {"INSTALL.EXE", "INSTALLV.BAT", "PATCH.TXT", "README.TXT", "RIPPER.EXE", "RIPPERV.BAT", "SETUP.EXE",
+                "SETUPV.BAT"}
+
+
+def hashes(folder):
+    return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in folder.rglob("*") if p.is_file()}
+
+
+def test_ripper_from_the_discs(tmp_path, monkeypatch):
+    """Without the patch files that 1.05 needs, which are not in game.json yet."""
+    if not RIPPER.is_dir():
+        pytest.skip("no Ripper here")
+    for name in ("HOME", "LOCALAPPDATA", "XDG_DATA_HOME"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+    game_dir, res = tmp_path / "my gáme", ROOT / "games" / "ripper"
+    game_dir.mkdir()
+    for file in (RIPPER / "cd").iterdir():
+        (game_dir / file.name).symlink_to(file)
+    game = replace(load_game(res / "game.json"), patches=[])
+    p = prepare_game(game, game_dir, res, print)
+    launch = dosbox.command(p, res)
+    for step in launch.before:
+        step()
+    bundle, made = hashes(RIPPER / "c"), hashes(p.work / "c")
+    assert made.items() <= bundle.items()
+    assert set(bundle) - set(made) == {f"RIPPER/{name}" for name in FROM_PATCHES | {"RIPPER.EXE.orig"}}
+    for number in range(1, 7):
+        assert (p.state / f"RIPPER{number}.cue").read_text(encoding="utf-8").splitlines() == [
+            f'FILE "{game_dir}/RIPPER{number}.bin" BINARY', "  TRACK 01 MODE1/2352", "    INDEX 01 00:00:00"]
+
+
+def test_ripper_mouse_patch(tmp_path):
+    if not RIPPER.is_dir():
+        pytest.skip("no Ripper here")
+    fixes = ROOT / "games" / "ripper"
+    assert (fixes / "fixes" / "patch_mouse.py").read_bytes() == (RIPPER / "patch" / "patch_mouse.py").read_bytes()
+    [patch] = load_game(fixes / "game.json").patches
+    shutil.copyfile(RIPPER / "c" / "RIPPER" / "RIPPER.EXE.orig", tmp_path / "RIPPER.EXE")
+    run_patch(fixes / "fixes" / patch["script"], tmp_path, patch["files"])
+    bundle = hashes(RIPPER / "c" / "RIPPER")
+    assert hashes(tmp_path) == {name: bundle[name] for name in ("RIPPER.EXE", "RIPPER.EXE.orig")}

@@ -16,7 +16,7 @@ One file per game, read by `fmvrun/game.py`. Every field is required unless mark
 | `inputs` | Input forms the player may supply, tried in order |
 | `patches` | Patches applied to the working copy |
 | `writable` | Paths or patterns (`c/RIPPER/*.SAV`), relative to the working copy, that the game writes. Compared without case; `*` also matches `/`; a folder covers everything in it. They are copied, never linked, and kept when the working copy is rebuilt (patched files are not) |
-| `family_config` | Settings for the family's launcher. `scummvm`: `target` (ScummVM's game id) |
+| `family_config` | Settings for the family's launcher. `scummvm`: `target` (ScummVM's game id). `dosbox`: nothing; the settings are `fixes/dosbox.conf`, which mounts each disc as `<volume label>.cue`. Its forms are `images_only` |
 
 ## Input form
 
@@ -26,6 +26,7 @@ One file per game, read by `fmvrun/game.py`. Every field is required unless mark
 | `label` | Short description shown to the player |
 | `identify` | Files that must all match. At least one. Only game data: no store metadata, manuals, or files that the game writes. `tools/make_manifest.py` prints this list |
 | `assemble` | Steps that build the working copy from this form. `[]` for a plain folder |
+| `images_only` | Optional, `images` forms. `true`: a disc may not be given as a folder. Default `false` |
 
 ## File entry (`identify`)
 
@@ -66,6 +67,8 @@ Files get the spelling of `identify`, else the disc's. A folder adds to what ear
 | `subdir` | Optional, `app` by default. The folder of the unpacked installer that becomes the working copy |
 
 If the game has a `folder` form, the first of `subdir`, `app` and the top that passes its checks is taken, and the files get its spelling; if none passes, the installer is refused. Without one, the first that exists is taken. Other files of the installer are left out. Files that earlier steps wrote stay.
+
+`{"from_fixes": "<file>", "to": "<path>"}` copies a file of the game's `fixes` folder into the working copy. It replaces the file of that name in any case, never a folder. The file gets the spelling of `to`; folders that are there keep theirs.
 
 ## Patch
 

@@ -11,13 +11,13 @@ import traceback
 from pathlib import Path
 
 from fmvrun.dialog import alert
-from fmvrun.families import scummvm
+from fmvrun.families import dosbox, scummvm
 from fmvrun.game import NoGameFound, WrongEdition, load_game, message_for
 from fmvrun.paths import package_dir, resource_dir, translocated
 from fmvrun.prepare import CannotPrepare, PatchFailed, prepare
 from fmvrun.programs import default_dll_directory, restore_library_path
 
-FAMILIES = {"scummvm": scummvm}
+FAMILIES = {"dosbox": dosbox, "scummvm": scummvm}
 
 EARLY_EXIT_SECONDS = 10  # a game that fails later was running
 

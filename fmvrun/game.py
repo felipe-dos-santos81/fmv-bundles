@@ -28,6 +28,7 @@ class InputForm:
     label: str
     identify: list[FileCheck]
     assemble: list[dict]
+    images_only: bool = False  # a folder is not a disc
 
 
 @dataclass(frozen=True)
@@ -252,7 +253,8 @@ def _locate_discs(form, root, listings, images, hashes, progress):
             places += [(folder, None) for folder in (root, *_folders(root, listings))]
         tried[label] = []
         for path, disc in places:
-            pairs = [(c, _in_image(disc, c.path) if disc else _in_folder(path, c.path, listings)) for c in checks]
+            pairs = [(c, _in_image(disc, c.path) if disc else None if form.images_only and label is not None
+                      else _in_folder(path, c.path, listings)) for c in checks]
             tried[label].append((path, disc, pairs, _differences(pairs)))
         tried[label].sort(key=lambda t: (len(t[3]), sum(item is None for _, item in t[2])))
     located, discs, sizes = {}, {}, {}
