@@ -51,6 +51,8 @@ def smoke(game, system, out):
         # setup-python's library path would hide a library that the package lacks.
         for variable in ("LD_LIBRARY_PATH", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
             env.pop(variable, None)
+        if system == "linux":  # the runner has no display, and ScummVM starts SDL before it reads --version
+            env.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
 
         def run(*argv, expected=0):
             print("+", *argv, flush=True)

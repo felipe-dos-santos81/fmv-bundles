@@ -1,7 +1,9 @@
 import importlib
 import json
+import subprocess
 import sys
 import tarfile
+import zipfile
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -83,17 +85,17 @@ exit 2
 """
 
 
-def smoke(tmp_path, launcher=LAUNCHER, dosbox="#!/bin/sh\n"):
+def smoke(tmp_path, launcher=LAUNCHER, runtime="#!/bin/sh\n", family="dosbox"):
     package = tmp_path / "package" / "demo-linux"
     put(package / "demo", launcher.encode()).chmod(0o755)
-    put(package / "res" / "runtime" / "dosbox", dosbox.encode()).chmod(0o755)
+    put(package / "res" / "runtime" / family, runtime.encode()).chmod(0o755)
     with tarfile.open(tmp_path / "demo-linux.tar.xz", "w:xz") as tar:
         tar.add(package, package.name)
-    smoke_test.smoke(replace(GAME, id="demo"), "linux", tmp_path)
+    smoke_test.smoke(replace(GAME, id="demo", family=family), "linux", tmp_path)
 
 
 def test_smoke(tmp_path, capfd):
-    smoke(tmp_path, dosbox='#!/bin/sh\necho "dosbox $1"\n')
+    smoke(tmp_path, runtime='#!/bin/sh\necho "dosbox $1"\n')
     assert "dosbox --version" in capfd.readouterr().out
 
 
@@ -111,4 +113,60 @@ def test_smoke_refuses(tmp_path, launcher, message):
 
 def test_smoke_starts_the_runtime(tmp_path):
     with pytest.raises(SystemExit, match="dosbox.*exit code 1, not 0"):
-        smoke(tmp_path, dosbox="#!/bin/sh\nexit 1\n")
+        smoke(tmp_path, runtime="#!/bin/sh\nexit 1\n")
+
+
+@pytest.fixture
+def no_sdl_variables(monkeypatch):
+    for name in ("SDL_VIDEODRIVER", "SDL_AUDIODRIVER"):
+        monkeypatch.delenv(name, raising=False)
+
+
+HEADLESS = """#!/bin/sh
+# As ScummVM: it starts SDL's video before it reads --version, and the runner has no display.
+[ "$SDL_VIDEODRIVER $SDL_AUDIODRIVER" = "dummy dummy" ] || exit 1
+echo "scummvm $1"
+"""
+
+
+def test_smoke_on_a_linux_without_display(tmp_path, monkeypatch, capfd, no_sdl_variables):
+    check = put(tmp_path / "check.sh", b'#!/bin/sh\n[ -x "$1/scummvm" ] && echo "checked ${1##*/}"\n')
+    check.chmod(0o755)
+    monkeypatch.setattr(smoke_test, "CHECK_SCUMMVM", check)
+    smoke(tmp_path, runtime=HEADLESS, family="scummvm")
+    out = capfd.readouterr().out
+    assert "scummvm --version" in out and "checked runtime" in out
+    check.write_text("#!/bin/sh\nexit 1\n")
+    with pytest.raises(SystemExit, match="check.sh.*exit code 1, not 0"):
+        smoke(tmp_path, runtime=HEADLESS, family="scummvm")
+
+
+@pytest.mark.parametrize("system, launcher, runtime, expected", [
+    ("macos", "Demo-Game.app/Contents/MacOS/demo", "Demo-Game.app/Contents/Resources/runtime/Contents/MacOS/scummvm",
+     ["ditto", "demo", "demo --self-test", "codesign Demo-Game.app", "codesign scummvm", "scummvm --version"]),
+    ("windows", "Demo-Game.exe", "res/runtime/scummvm.exe", ["Demo-Game.exe", "Demo-Game.exe --self-test"]),
+])
+def test_smoke_of_scummvm_elsewhere(tmp_path, monkeypatch, no_sdl_variables, system, launcher, runtime, expected):
+    with zipfile.ZipFile(tmp_path / f"demo-{system}.zip", "w") as z:
+        for name in (launcher, runtime):
+            z.writestr(f"demo-{system}/{name}", "program")
+    ran = []
+
+    def run(argv, env=None, **options):
+        first, *rest = map(str, argv)
+        if first == "ditto":
+            assert rest[:2] == ["-x", "-k"]
+            with zipfile.ZipFile(rest[2]) as z:
+                z.extractall(rest[3])
+            ran.append("ditto")
+        else:
+            assert "SDL_VIDEODRIVER" not in env and "SDL_AUDIODRIVER" not in env
+            ran.append(" ".join([Path(first).name, *(Path(a).name for a in rest if first != "codesign" or a[0] != "-")]))
+        if first.endswith(launcher) and not rest:
+            put(Path(env["FMVRUN_MESSAGE_FILE"]), b"Edition that works: 1.0")
+            return subprocess.CompletedProcess(argv, 2)
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(smoke_test.subprocess, "run", run)
+    monkeypatch.setattr(smoke_test, "CHECK_SCUMMVM", "not here")
+    smoke_test.smoke(replace(GAME, id="demo", family="scummvm"), system, tmp_path)
+    assert ran == expected
