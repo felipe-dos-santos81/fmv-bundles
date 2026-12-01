@@ -13,8 +13,9 @@ from pathlib import Path
 from fmvrun.dialog import alert
 from fmvrun.families import scummvm
 from fmvrun.game import NoGameFound, WrongEdition, load_game, message_for
-from fmvrun.paths import package_dir, resource_dir, system, translocated
+from fmvrun.paths import package_dir, resource_dir, translocated
 from fmvrun.prepare import CannotPrepare, PatchFailed, prepare
+from fmvrun.programs import default_dll_directory, restore_library_path
 
 FAMILIES = {"scummvm": scummvm}
 
@@ -60,16 +61,6 @@ def _arguments(argv):
     return parser.parse_args(argv)
 
 
-def _restore_library_path():
-    """PyInstaller points LD_LIBRARY_PATH at the launcher's libraries; other programs must not load those."""
-    if not getattr(sys, "frozen", False):
-        return
-    original = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
-    os.environ.pop("LD_LIBRARY_PATH", None)
-    if original is not None:
-        os.environ["LD_LIBRARY_PATH"] = original
-
-
 def _self_test():
     import PIL.Image
     import PIL.ImageDraw
@@ -83,22 +74,14 @@ def _progress(line):
     print(line, file=sys.stderr)
 
 
-def _reset_dll_directory():
-    """PyInstaller points it at the launcher's libraries, and programs that the launcher starts inherit it."""
-    if system() == "windows" and getattr(sys, "frozen", False):
-        import ctypes
-        ctypes.windll.kernel32.SetDllDirectoryW(None)
-
-
 def _launch(p, launch):
     program = Path(launch.argv[0])
     if not program.is_file():
         raise GameNotStarted(f"The program that runs the game is missing:\n{program}\n\nUnpack the package again.")
     for step in launch.before:
         step()
-    _reset_dll_directory()
     log_path = p.state / f"{p.game.state_name}.log"
-    with log_path.open("wb", buffering=0) as log:
+    with default_dll_directory(), log_path.open("wb", buffering=0) as log:
         def run(argv):
             return subprocess.run(argv, cwd=launch.cwd, env={**os.environ, **launch.env}, check=False,
                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT).returncode
@@ -127,7 +110,7 @@ def main(argv=None):
 def _run(argv):
     title = "fmvrun"
     game = None
-    _restore_library_path()
+    restore_library_path()
     try:
         args = _arguments(argv)
         if args.self_test:

@@ -1,0 +1,104 @@
+{
+  "scummvm": {
+    "macos": {
+      "url": "https://downloads.scummvm.org/frs/scummvm/2026.4.0/scummvm-2026.4.0-macosx.dmg",
+      "sha256": "5614527fa57ffce14773c69923b96eeb7b1b135bcd96bfe74640ca341cad4598",
+      "unpack": "dmg",
+      "root": "ScummVM.app"
+    },
+    "windows": {
+      "url": "https://downloads.scummvm.org/frs/scummvm/2026.4.0/scummvm-2026.4.0-win32-x86_64.zip",
+      "sha256": "fb60cfc0828ed86ef24a60c04b9390676493ab85892d81c56d1de90367d56736",
+      "unpack": "zip",
+      "root": "scummvm-2026.4.0-win32-x86_64"
+    },
+    "source": {
+      "url": "https://downloads.scummvm.org/frs/scummvm/2026.4.0/scummvm-2026.4.0.tar.xz",
+      "sha256": "cd660b34104da7f85ed0a11b7c6c2320c629bb87ee297935711ebc1e09731f12",
+      "unpack": "tar",
+      "root": "scummvm-2026.4.0"
+    }
+  },
+  "dosbox": {
+    "macos": {
+      "url": "https://github.com/dosbox-staging/dosbox-staging/releases/download/v0.83.1/dosbox-staging-macOS-v0.83.1.dmg",
+      "sha256": "a016f04c25b0c27cc3dfa4165cd7242feb36d647fc9b3e4990ca83257d1012ad",
+      "unpack": "dmg",
+      "root": "DOSBox Staging.app"
+    },
+    "linux": {
+      "url": "https://github.com/dosbox-staging/dosbox-staging/releases/download/v0.83.1/dosbox-staging-linux-x86_64-v0.83.1.tar.xz",
+      "sha256": "3c7c925e28a5c88ae9f9f1a315ad07d91176b135fbe5f6f240eeee148ed176b0",
+      "unpack": "tar",
+      "root": "dosbox-staging-linux-x86_64-0.83.1-8888e"
+    },
+    "windows": {
+      "url": "https://github.com/dosbox-staging/dosbox-staging/releases/download/v0.83.1/dosbox-staging-windows-x64-v0.83.1.zip",
+      "sha256": "22026101687c74f6d7b5443a114a3236f419d3651b20d09aec973031e8a1aec0",
+      "unpack": "zip",
+      "root": "dosbox-staging-v0.83.1"
+    }
+  },
+  "wine": {
+    "macos": {
+      "url": "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.16/wine-staging-11.16-macos-x64.tar.xz",
+      "sha256": "cd68f230c773a761b8a0423a08c51fbe49e89b6e52246f3866898d259a4988c6",
+      "unpack": "tar",
+      "root": "Wine Staging.app/Contents/Resources/wine"
+    },
+    "linux": {
+      "url": "https://github.com/Kron4ek/Wine-Builds/releases/download/11.16/wine-11.16-staging-amd64-wow64.tar.xz",
+      "sha256": "746d3d571e474a7a603e084a0d35649699c3d5c98e5ea3e9994e1e5fa693af92",
+      "unpack": "tar",
+      "root": "wine-11.16-staging-amd64-wow64"
+    }
+  },
+  "wine-source": {
+    "source": {
+      "url": "https://dl.winehq.org/wine/source/11.x/wine-11.16.tar.xz",
+      "sha256": "c66e2090343dcd727f7f7fd2f87ee0bfb0b118790c1d745ab7b8a4c3a4197f2f",
+      "unpack": "tar",
+      "root": "wine-11.16"
+    }
+  },
+  "innoextract": {
+    "linux": {
+      "url": "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-linux.tar.xz",
+      "sha256": "008efe5011476ccc4aae17c3e22038b5a1bc5c7aad2b9d4d869537bf3874d21f",
+      "unpack": "tar",
+      "root": "innoextract-1.9-linux/bin/amd64"
+    },
+    "windows": {
+      "url": "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip",
+      "sha256": "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065",
+      "unpack": "zip",
+      "root": "."
+    },
+    "source": {
+      "url": "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9.tar.gz",
+      "sha256": "6344a69fc1ed847d4ed3e272e0da5998948c6b828cb7af39c6321aba6cf88126",
+      "unpack": "tar",
+      "root": "innoextract-1.9"
+    }
+  },
+  "cncddraw": {
+    "macos": {
+      "url": "https://github.com/FunkyFr3sh/cnc-ddraw/releases/download/v7.1.0.0/cnc-ddraw.zip",
+      "sha256": "0b13ab89a64c9918189b1dadd449ef6ed3cb3b7b19cabd96d8adbd95505bb908",
+      "unpack": "zip",
+      "root": "."
+    },
+    "linux": {
+      "url": "https://github.com/FunkyFr3sh/cnc-ddraw/releases/download/v7.1.0.0/cnc-ddraw.zip",
+      "sha256": "0b13ab89a64c9918189b1dadd449ef6ed3cb3b7b19cabd96d8adbd95505bb908",
+      "unpack": "zip",
+      "root": "."
+    },
+    "windows": {
+      "url": "https://github.com/FunkyFr3sh/cnc-ddraw/releases/download/v7.1.0.0/cnc-ddraw.zip",
+      "sha256": "0b13ab89a64c9918189b1dadd449ef6ed3cb3b7b19cabd96d8adbd95505bb908",
+      "unpack": "zip",
+      "root": "."
+    }
+  }
+}

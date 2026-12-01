@@ -1,16 +1,19 @@
+import ctypes
 import errno
 import hashlib
 import json
 import os
 import shutil
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import GAME, PLAIN, put, sha
+from conftest import FOLDER, GAME, PLAIN, put, sha
 
 from fmvrun import prepare as prepare_module
+from fmvrun import programs
 from fmvrun.game import FileCheck, InputForm, NoGameFound, WrongEdition, message_for
 from fmvrun.prepare import CannotPrepare, PatchFailed, inside, link_tree, prepare, run_patch
 
@@ -516,6 +519,170 @@ def test_failed_swap_keeps_the_saves(env, monkeypatch):
         with pytest.raises(CannotPrepare, match="in use"):
             run(env, NEWER)
     assert (run(env, NEWER).work / "SAVE.SAV").read_bytes() == b"mine"
+
+
+# the innoextract step
+
+@pytest.fixture
+def installer(env, monkeypatch, tmp_path):
+    """The installer of GAME in game/; tool() sets what innoextract does in the folder that it unpacks to."""
+    if os.name == "nt":
+        pytest.skip("the fake innoextract is a shell script")
+    monkeypatch.setattr(programs, "system", lambda: "linux")
+    shutil.rmtree(env.game_dir)
+    put(env.game_dir / "setup_demo.exe", b"installer")
+    put(env.game_dir / "setup_demo-1.bin", b"part")
+    env.game = replace(GAME, inputs=[
+        FOLDER, InputForm("gog-installer", "GOG installer", [FileCheck("setup_demo.exe", 9, sha(b"installer")),
+                                                             FileCheck("setup_demo-1.bin", 4)],
+                          [{"innoextract": "setup_demo.exe", "subdir": "app"}])])
+    env.log = tmp_path / "innoextract.log"
+
+    def tool(code):
+        text = f'#!/bin/sh\nprintf "%s\\n" "$@" > "{env.log}"\ncd "$4" || exit 9\n{code}\n'
+        put(env.res / "tools" / "innoextract", text.encode()).chmod(0o755)
+    env.tool = tool
+    return env
+
+
+def unpack(folder, exe="A.EXE", movie="DATA/MOVIE.AVI", text="OLD!"):
+    return f'mkdir -p "{folder}/$(dirname {movie})"; cd "{folder}"; printf {text} > {exe}; printf movie > {movie}; cd "$4"\n'
+
+
+PATCHED = {"A.EXE": b"NEW!", "A.EXE.orig": b"OLD!", "DATA/MOVIE.AVI": b"movie"}
+
+
+def test_innoextract_command(installer):
+    before = contents(installer.game_dir)
+    installer.tool(unpack("app"))
+    p = run(installer, installer.game)
+    argv = installer.log.read_text().splitlines()
+    assert argv[:3] + argv[4:] == ["--gog", "-s", "-d", str(installer.game_dir / "setup_demo.exe")]
+    assert Path(argv[3]).parent == installer.state / "work.tmp"
+    assert contents(p.work) == PATCHED and not any(f.is_symlink() for f in p.work.rglob("*"))
+    assert contents(installer.game_dir) == before
+    installer.tool("exit 1")
+    assert run(installer, installer.game) == p
+
+
+@pytest.mark.parametrize("step", [{}, {"subdir": "app"}, {"subdir": "nowhere"}])
+@pytest.mark.parametrize("folder", ["app", "."])
+def test_innoextract_finds_the_folder_of_the_game(installer, folder, step):
+    installer.tool(unpack(folder) + "mkdir -p app tmp; echo x > app/readme.txt; echo x > tmp/x")
+    form = replace(installer.game.inputs[1], assemble=[{"innoextract": "SETUP_demo.exe", **step}])
+    found = contents(run(installer, replace(installer.game, inputs=[FOLDER, form])).work)
+    assert PATCHED.items() <= found.items() and ("readme.txt" in found) == (folder == "app")
+
+
+def test_innoextract_skips_a_folder_with_other_contents(installer):
+    installer.tool(unpack("app", text="ELSE") + unpack("."))
+    assert PATCHED.items() <= contents(run(installer, installer.game).work).items()
+
+
+def test_innoextract_subdir_goes_first(installer):
+    installer.tool(unpack("app/inner") + "echo x > app/inner/EXTRA;" + unpack("app"))
+    form = replace(installer.game.inputs[1], assemble=[{"innoextract": "setup_demo.exe", "subdir": "app/inner"}])
+    assert "EXTRA" in contents(run(installer, replace(installer.game, inputs=[FOLDER, form])).work)
+
+
+def test_innoextract_uses_manifest_spelling(installer):
+    installer.tool(unpack("app", "a.exe", "data/Movie.avi"))
+    assert contents(run(installer, installer.game).work) == PATCHED
+
+
+@pytest.mark.parametrize("folder, text", [("app", "ELSE"), ("app", "LONGER"), ("elsewhere", "x")])
+def test_innoextract_result_must_be_the_game(installer, folder, text):
+    installer.tool(unpack(folder, text=text))
+    with pytest.raises(CannotPrepare, match="setup_demo.exe"):
+        run(installer, installer.game)
+    assert os.listdir(installer.state) == []
+
+
+def test_innoextract_names_the_file_that_differs(installer):
+    installer.tool(unpack("app", text="ELSE"))
+    with pytest.raises(CannotPrepare, match="A.EXE: hash"):
+        run(installer, installer.game)
+
+
+@pytest.mark.parametrize("folder", ["app", "."])
+def test_innoextract_without_a_folder_form(installer, folder):
+    installer.tool(unpack(folder))
+    game = replace(installer.game, inputs=installer.game.inputs[1:])
+    assert contents(run(installer, game).work) == PATCHED
+
+
+def test_innoextract_failure_shows_its_last_lines(installer):
+    installer.tool("seq 1 500; echo disk full >&2; exit 2")
+    with pytest.raises(CannotPrepare, match="(?s)status 2.*\n500\ndisk full") as e:
+        run(installer, installer.game)
+    assert "\n100\n" not in str(e.value) and os.listdir(installer.state) == []
+
+
+def test_innoextract_failure_keeps_the_saves(installer):
+    installer.tool(unpack("app"))
+    work = run(installer, installer.game).work
+    put(work / "SAVE.SAV", b"mine")
+    installer.tool(unpack("app") + "exit 2")
+    with pytest.raises(CannotPrepare):
+        run(installer, replace(installer.game, manifest_version=2))
+    assert (work / "SAVE.SAV").read_bytes() == b"mine" and (work / "A.EXE").read_bytes() == b"NEW!"
+    installer.tool(unpack("app"))
+    work = run(installer, replace(installer.game, manifest_version=2)).work
+    assert contents(work) == {**PATCHED, "SAVE.SAV": b"mine"}
+
+
+def test_innoextract_missing(installer):
+    with pytest.raises(CannotPrepare, match="innoextract"):
+        run(installer, installer.game)
+    assert os.listdir(installer.state) == []
+
+
+def test_innoextract_of_a_file_that_is_not_there(installer):
+    installer.tool(unpack("app"))
+    form = replace(installer.game.inputs[1], assemble=[{"innoextract": "other.exe"}])
+    with pytest.raises(CannotPrepare, match="other.exe"):
+        run(installer, replace(installer.game, inputs=[FOLDER, form]))
+
+
+def test_innoextract_progress(installer, monkeypatch):
+    monkeypatch.setattr(programs, "PROGRESS_SECONDS", 0.05)
+    installer.tool("sleep 0.5\n" + unpack("app"))
+    lines = []
+    prepare(installer.game, installer.game_dir, installer.res, lines.append)
+    assert len([line for line in lines if "Unpacking setup_demo.exe" in line]) > 2
+
+
+def test_innoextract_on_windows(installer, monkeypatch):
+    calls, flags, real = [], [], programs.subprocess.Popen
+    kernel32 = type("K", (), {"SetDllDirectoryW": staticmethod(calls.append)})
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"kernel32": kernel32}), raising=False)
+    monkeypatch.setattr(programs, "system", lambda: "windows")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", "/launcher", raising=False)
+    monkeypatch.setattr(programs.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+
+    def start(argv, creationflags, **options):
+        flags.append(creationflags)
+        assert calls == [None]
+        return real(argv, **options)
+    monkeypatch.setattr(programs.subprocess, "Popen", start)
+    installer.tool(unpack("app"))
+    (installer.res / "tools" / "innoextract").rename(installer.res / "tools" / "innoextract.exe")
+    assert contents(run(installer, installer.game).work) == PATCHED
+    assert flags == [0x08000000] and calls == [None, "/launcher"]  # the patch scripts need the launcher's libraries
+
+
+def test_interrupted_innoextract_is_stopped(installer, monkeypatch):
+    monkeypatch.setattr(programs, "PROGRESS_SECONDS", 0.2)
+    installer.tool("exec sleep 60")
+
+    def progress(line):
+        if "seconds" in line:
+            raise KeyboardInterrupt
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        prepare(installer.game, installer.game_dir, installer.res, progress)
+    assert time.monotonic() - started < 30
 
 
 # link_tree

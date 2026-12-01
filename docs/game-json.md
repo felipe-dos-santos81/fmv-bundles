@@ -58,6 +58,15 @@ Names are the ISO 9660 ones, without `;1`.
 
 Files get the spelling of `identify`, else the disc's. A folder adds to what earlier steps wrote and replaces nothing; a single file replaces. From an image the files are copied; from a disc given as a folder they are linked, and copied if `writable` names them.
 
+`{"innoextract": "<setup program>", "subdir": "<folder>"}` unpacks a GOG installer into the working copy.
+
+| Field | Meaning |
+|---|---|
+| `innoextract` | The `setup_*.exe`, as in `identify`. Its `.bin` parts lie beside it |
+| `subdir` | Optional, `app` by default. The folder of the unpacked installer that becomes the working copy |
+
+If the game has a `folder` form, the first of `subdir`, `app` and the top that passes its checks is taken, and the files get its spelling; if none passes, the installer is refused. Without one, the first that exists is taken. Other files of the installer are left out. Files that earlier steps wrote stay.
+
 ## Patch
 
 | Field | Meaning |

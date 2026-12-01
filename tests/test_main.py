@@ -10,7 +10,7 @@ from conftest import FAKE_PATCH, GAME, put
 
 import fmvrun.__main__ as main_module
 from fmvrun import game as game_module
-from fmvrun import paths
+from fmvrun import paths, programs
 from fmvrun.__main__ import main
 from fmvrun.families import Launch
 
@@ -305,13 +305,14 @@ def test_runtime_gets_the_library_path_of_an_unfrozen_launcher(package, monkeypa
 
 
 @pytest.mark.parametrize("system, frozen, expected", [
-    ("windows", True, [None]), ("windows", False, []), ("linux", True, [])])
-def test_dll_directory_is_reset_before_the_runtime_starts(package, monkeypatch, system, frozen, expected):
+    ("windows", True, [None, "/launcher"]), ("windows", False, []), ("linux", True, [])])
+def test_dll_directory_is_reset_while_the_runtime_runs(package, monkeypatch, system, frozen, expected):
     calls = []
     kernel32 = type("K", (), {"SetDllDirectoryW": staticmethod(calls.append)})
     monkeypatch.setattr(ctypes, "windll", type("W", (), {"kernel32": kernel32}), raising=False)
-    monkeypatch.setattr(main_module, "system", lambda: system)
+    monkeypatch.setattr(programs, "system", lambda: system)
     monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", "/launcher", raising=False)
     runtime(package, "exit 0")
     assert main(["--prepare-only"]) == 0 and calls == []  # the launcher may still need its own libraries
     assert main([]) == 0 and calls == expected
