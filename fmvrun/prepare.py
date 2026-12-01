@@ -217,6 +217,7 @@ STEPS["from_game"] = _from_game
 
 def _from_disc(step, found, work, res, progress):
     label, path, target = step["from_disc"], step["path"], inside(work, step["to"])
+    prefix = f"{path}/" if path else ""
     disc = found.discs.get(label)
     if disc is None:
         raise CannotPrepare(work, f"There is no disc {label}.")
@@ -228,7 +229,7 @@ def _from_disc(step, found, work, res, progress):
             _refuse_folder(work, target)
             progress(f"Copying {path}")
             image.copy(path, target)
-        elif any(name.lower().startswith(f"{path}/".lower() if path else "") for name, _ in image.files()):
+        elif any(name.lower().startswith(prefix.lower()) for name, _ in image.files()):
             image.extract_all(target, step.get("skip", []), progress, _step_names(found, step, path, label), path)
         else:
             raise CannotPrepare(work, f"{path} is not on the disc {label}.")

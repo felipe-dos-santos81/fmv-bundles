@@ -27,15 +27,17 @@ The game saves nothing, and forgets its options when it is closed. One folder ho
 
 ## Keys
 
+Not tried, and taken from the game's help file: F, Esc, R, P, M, B and T.
+
 - Left click: shoot. Right click: reload.
-- Left click: skip the introduction (by the game's help file).
+- Left click: skip the introduction.
 - 1 and 2: Normal and Double Size window. F: full screen. Esc: leave full screen.
 - R: toggle "Move Mouse on Reload", which starts off.
 - P: pause. M: mute. B: show or hide the bullets. T: "Transparent Bullet Display".
 
 ## What our fixes do
 
-- The game plays its clips through DirectShow and times every shot in frames. Wine has no decoder for them of its own, and does not count in frames. `wsjrplay.dll` is our player for these clips (built from `families/wine/wsjrplay` of the fmv-bundles repository). It also makes the window 4:3.
+- The game plays its clips through DirectShow and times every shot in frames. Wine has no decoder for them of its own, and does not count in frames. `wsjrplay.dll` is our player for these clips (built from `families/wine/wsjrplay` of the fmv-bundles repository). It also sets the size of the window.
 - It makes the background of the bullet strip transparent and has the strip drawn, which otherwise stays empty.
 - `fixes/patch_reload.py` changes a copy of `MDM.exe`: "Move Mouse on Reload" starts off, so that the game never moves the pointer.
 - `MENUS/difficulty.mpg` is a bare video stream without sound. The player takes it as it is; that was decoded by a test, but not seen on screen yet.
@@ -44,9 +46,9 @@ The game uses the desktop pointer and never holds it in the window, so the sight
 
 ## Known limits
 
-- The game's normal size is 960x720. Double Size is fitted to the screen if it is too big for it.
+- Normal Size should be 960x720 and Double Size about 1280x960. On the one Mac where it was seen, with a screen of 1512x982, the picture in Double Size became 1284x897.
 - File > New Game from the town menu can leave that menu active, so that a click in the opening scene jumps to the saloon (seen once). Starting the game again avoids it.
-- Nothing is tested from this package yet. The same fixes were tested on a Mac in a bundle made by hand: the introduction, the difficulty screen, shooting and reloading, killing the first gunman, dying, the town menu and the window sizes. Sound was not listened to. Full screen, Pause and the later scenes were not tried.
+- Nothing is tested from this package yet. Earlier builds of these fixes were tested on a Mac, in a bundle made by hand: the introduction, the difficulty screen, shooting and reloading, killing the first gunman, dying, the town menu and the window sizes. Sound was not listened to. Full screen, Pause and the later scenes were not tried.
 
 ## Status
 

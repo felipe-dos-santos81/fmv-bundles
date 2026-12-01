@@ -27,6 +27,8 @@ The game saves nothing, and forgets its options when it is closed. One folder ho
 
 ## Keys
 
+Not tried, and taken from the game's help file: right click, F, Esc, R, P, M, B and T.
+
 - Left click: shoot. Right click: reload.
 - Left click: skip the introduction or a clip.
 - 1 and 2: Normal and Double Size window. F: full screen. Esc: leave full screen.
@@ -35,7 +37,7 @@ The game saves nothing, and forgets its options when it is closed. One folder ho
 
 ## What our fixes do
 
-- The game plays its clips through DirectShow and times every shot in frames. Wine has no decoder for them of its own, and does not count in frames. `wsjrplay.dll` is our player for these clips (built from `families/wine/wsjrplay` of the fmv-bundles repository). It also makes the window 4:3.
+- The game plays its clips through DirectShow and times every shot in frames. Wine has no decoder for them of its own, and does not count in frames. `wsjrplay.dll` is our player for these clips (built from `families/wine/wsjrplay` of the fmv-bundles repository). It also sets the size of the window.
 - It makes the background of the bullet strip transparent and has the strip drawn, which otherwise stays empty.
 - `fixes/patch_reload.py` changes a copy of `MD2.exe`: "Move Mouse on Reload" starts off, so that the game never moves the pointer.
 - `MD2.exe` starts `md2a.exe` instead of itself if that file is beside it. If your copy has one, it is left out of the working copy.
@@ -44,10 +46,10 @@ The game uses the desktop pointer and never holds it in the window, so the sight
 
 ## Known limits
 
-- The game's normal size is 960x720. Double Size is fitted to the screen if it is too big for it.
+- Normal Size should be 960x720 and Double Size about 1280x960. On the one Mac where it was seen, with a screen of 1512x982, the picture in Double Size became 1284x897.
 - The sound of `Town2/death13.mpg` ends early. That is how the disc is.
 - Previews: the copy that was checked has only the Mad Dog II clip. The other entries return to the list.
-- Nothing is tested from this package yet. The same fixes were tested on a Mac in a bundle made by hand: the main menu, difficulty, shooting, a death and the return to the checkpoint, skipping a clip, Previews, New Game and the window sizes. Reloading was not seen, and sound was not listened to. Full screen, Pause and the later scenes were not tried.
+- Nothing is tested from this package yet. Earlier builds of these fixes were tested on a Mac, in a bundle made by hand: the main menu, difficulty, shooting, a death and the return to the checkpoint, skipping a clip, Previews, New Game and the window sizes. Reloading was not seen, and sound was not listened to. Full screen, Pause and the later scenes were not tried.
 
 ## Status
 

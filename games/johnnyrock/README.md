@@ -27,15 +27,17 @@ The game saves nothing, and forgets its options when it is closed. One folder ho
 
 ## Keys
 
+Not tried, and taken from the game's help file: right click, Enter, 1, 2, F, Esc in full screen, R, P, M, B and T.
+
 - Left click: shoot. Right click: reload.
-- Enter: skip the introduction (by the game's help file).
+- Enter: skip the introduction.
 - 1 and 2: Normal and Double Size window. F: full screen. Esc: leave full screen. In a window, Esc quits the game.
 - R: toggle "Move Mouse on Reload". It starts on: right-click also moves the pointer to the bottom of the window. R turns that off until the game is closed.
 - P: pause. M: mute. B: show or hide the bullets. T: "Transparent Bullet Display".
 
 ## What our fixes do
 
-- The game plays its clips through DirectShow and times every shot in frames. Wine has no decoder for them of its own, and does not count in frames. `wsjrplay.dll` is our player for these clips (built from `families/wine/wsjrplay` of the fmv-bundles repository). It also makes the window 4:3.
+- The game plays its clips through DirectShow and times every shot in frames. Wine has no decoder for them of its own, and does not count in frames. `wsjrplay.dll` is our player for these clips (built from `families/wine/wsjrplay` of the fmv-bundles repository). It also sets the size of the window.
 - It makes the background of the bullet strip transparent.
 - `WSJR.exe` is not changed.
 
@@ -43,9 +45,10 @@ The game uses the desktop pointer and never holds it in the window, so the sight
 
 ## Known limits
 
-- The game's normal size is 960x720. Double Size is fitted to the screen if it is too big for it.
+- Normal Size should be 960x720. Double Size was not seen.
+- The program asks for `Warehouse/warehouseend.MPG`, but the copy that was checked has only `warehouseend.mpeg`. This was found by searching the program for names. That scene was not played.
 - The bullet strip is blank while the window is in the background. It is right once the window is active.
-- Nothing is tested from this package yet. The same fixes were tested on a Mac in a bundle made by hand: menus, shots, dying, the doctor scene and continuing. Reloading, full screen, Double Size, the timing of the sound and the later scenes were not tried.
+- Nothing is tested from this package yet. Earlier builds of these fixes were tested on a Mac, in a bundle made by hand: menus, shots, dying, the doctor scene and continuing. Reloading, full screen, Double Size, the timing of the sound and the later scenes were not tried.
 
 ## Status
 

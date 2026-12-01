@@ -27,15 +27,17 @@ The game saves nothing, and forgets its options when it is closed. One folder ho
 
 ## Keys
 
+Not tried, and taken from the game's help file: Enter, 1, 2, F, Esc, R, P, M, B and T.
+
 - Left click: shoot. Right click: reload.
-- Enter: skip the introduction (by the game's help file).
+- Enter: skip the introduction.
 - 1 and 2: Normal and Double Size window. F: full screen. Esc: leave full screen.
 - R: toggle "Move Mouse on Reload", which starts off.
 - P: pause. M: mute. B: show or hide the bullets. T: "Transparent Bullet Display".
 
 ## What our fixes do
 
-- The game plays its clips through DirectShow and times every shot in frames. Wine has no decoder for them of its own, and does not count in frames. `dinput8.dll` is our player for these clips (built from `games/crimepatrol/fixes/shim` of the fmv-bundles repository). It also makes the window 4:3.
+- The game plays its clips through DirectShow and times every shot in frames. Wine has no decoder for them of its own, and does not count in frames. `dinput8.dll` is our player for these clips (built from `games/crimepatrol/fixes/shim` of the fmv-bundles repository). It also sets the size of the window.
 - It starts the game with "Move Mouse on Reload" off, so that the game never moves the pointer, and with "Transparent Bullet Display" off, because the display is white when transparent. It changes only the running program, not `CP.exe`.
 - The DLL is made for this `CP.exe` only. If the program differs, it stops with a message.
 
@@ -43,9 +45,9 @@ The game uses the desktop pointer and never holds it in the window, so the sight
 
 ## Known limits
 
-- The game starts in Double Size, about 1280x960. Normal size is 960x720. Double Size is fitted to the screen if it is too big for it.
+- The game starts in Double Size, which should be about 1280x960. On the one Mac where it was seen, with a screen of 1512x982, the picture became 1280x897. Normal size should be 960x720.
 - ScummVM's engine for these games only runs the DOS version, not this one.
-- Nothing is tested from this package yet. The same fixes were tested on a Mac in a bundle made by hand: menus, a difficulty, one mission with a hit, a death and a reload. Sound was not listened to. Full screen, Previews, Pause and the later ranks were not tried.
+- Nothing is tested from this package yet. Earlier builds of these fixes were tested on a Mac, in a bundle made by hand: menus, a difficulty, one mission with a hit, a death and a reload. Sound was not listened to. Full screen, Previews, Pause and the later ranks were not tried.
 
 ## Status
 

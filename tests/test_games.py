@@ -51,6 +51,32 @@ def test_state_names():
     assert not set("".join(names)) & set('<>:"/\\|?*')  # not allowed on Windows
 
 
+# Digital Leisure's discs have them, but the programs do not name them, and they can differ between discs.
+LEFTOVERS = ["GunShot.bmp", "beep1.wav", "beep2.wav", "beep3.wav", "bitmap3.bmp", "bulletcasemask.bmp",
+             "bullettipmask.bmp"]
+PREVIEWS = [f"Trailers/{name}intro.mpg" for name in ("DL2", "DL", "DW", "MD", "SA", "bh", "fd", "ot")]
+NOT_NEEDED = {
+    "crimepatrol": [*LEFTOVERS, *PREVIEWS, "Trailers/WSJRintro.mpg"],
+    "johnnyrock": [*LEFTOVERS, *PREVIEWS, "Trailers/CPintro.mpg", "Trailers/MD2intro.mpg", "Trailers/SPintro.mpg",
+                   "Ammo/ammosell.mpg", *(f"Clue/clue{n}.mpg" for n in range(1, 13)), "Map/map1x.mpg",
+                   *(f"MENUS/{name}Selection.mpg" for name in ("Delta", "Rookie", "Swat", "Under")),
+                   "Pool/poolballstable.mpg", "Warehouse/warehouseend.mpeg"],
+    "maddog": [*LEFTOVERS, "MENUS/Bullet.tif", "MSVCRTD.DLL", "Saloon/girlkeys.mpg"],
+    "maddog2": LEFTOVERS,
+}
+# The programs play these at the start, not only in Previews.
+INTROS = {"crimepatrol": "Trailers/CPintro.mpg", "johnnyrock": "Trailers/WSJRintro.mpg",
+          "maddog": "MDMIntro.mpg", "maddog2": "Trailer/trailer.mpg"}
+
+
+@pytest.mark.parametrize("game_id", NOT_NEEDED)
+def test_identify_has_only_what_the_program_needs(game_id):
+    [form] = GAMES[game_id].inputs
+    listed = {check.path for check in form.identify}
+    assert not listed & set(NOT_NEEDED[game_id])
+    assert INTROS[game_id] in listed
+
+
 @pytest.mark.parametrize("game_id", ["johnnyrock", "maddog", "maddog2"])
 def test_registry_file_is_the_template(game_id):
     def lines(text):

@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from test_games import NOT_NEEDED
 
 from fmvrun.families import dosbox
 from fmvrun.families.native import place_files
@@ -197,7 +198,18 @@ def test_digital_leisure_games(game_id, sha256, left_out, tmp_path):
     files = {p.relative_to(made).as_posix(): p for p in made.rglob("*") if p.is_file() and p.suffix != ".orig"}
     assert files.pop(shim.upper()).read_bytes() == b"ours"  # in the player's spelling
     assert set(files) == {path for path, _ in scan(bundle)} - {shim}
+    assert set(NOT_NEEDED[game_id]) <= set(files)
     assert target == f"{bundle.name}/{shim}"
+
+
+@pytest.mark.parametrize("game_id", WINE)
+def test_a_copy_without_the_files_that_are_not_needed(game_id, tmp_path):
+    view = tmp_path / "package" / "game"
+    pristine_view(BUNDLES / WINE[game_id], view)
+    for name in NOT_NEEDED[game_id]:
+        (view / name).unlink()
+    done = prepare_only(game_id, tmp_path)
+    assert done.returncode == 0, done.stderr
 
 
 @pytest.mark.parametrize("game_id, program", [("maddog", "MDM.exe"), ("maddog2", "MD2.exe")])

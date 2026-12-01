@@ -26,7 +26,8 @@ Run each package for the owner's Mac and for one other system, with your own cop
   - The difficulty screen appears (in Mad Dog McCree it is the clip without sound). The sight follows the pointer exactly in play, a hit counts, and the pointer leaves the window at any time.
   - Reload (right click). The pointer moves only in Who Shot Johnny Rock?, until R is pressed.
   - The bullet strip is drawn and changes with each shot. In Who Shot Johnny Rock? it is blank while the window is in the background; in the Mad Dogs it must be drawn. Crime Patrol's display must not be white.
-  - Keys 1 and 2 change the size of the window. The picture is 4:3.
+  - Keys 1 and 2 change the size of the window. With 1 the picture is 4:3; with 2 only if the screen is larger than 1280x960 and its window frame. Write down the size of the screen and of the picture.
+  - Who Shot Johnny Rock?: the end of the warehouse. The program asks for `Warehouse/warehouseend.MPG`, and the copy that was checked has only `warehouseend.mpeg`. Write down what happens there. Do not rename the file.
   - Close the window. No `winedevice.exe` or `wineserver` is left. Crime Patrol is the one game that does not wait for Wine to close: look twice there.
   - The log has no `page fault on read access to 00002DC1` or `00002EC5`, `call_seh_handlers invalid frame` or `nested exception`. Start each game five times on macOS.
   - None of these games was run from a package yet, or on Linux at all.

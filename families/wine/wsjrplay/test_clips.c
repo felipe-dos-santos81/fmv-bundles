@@ -1,6 +1,6 @@
 /* Decodes and seeks through every clip (*.mpg) in a game folder. Prints a line for each one that fails, then the counts.
  * Ends with 0 if there are clips and all pass. Two kinds are listed too, and pass if the rest is right:
- * a bare video stream (clip.h), which has no sound, and SHORT_SOUND, whose sound ends early on the disc of Mad Dog II.
+ * a bare video stream (clip.h), which has no sound, and SHORT_SOUND, whose sound ends at that time on the disc of Mad Dog II.
  * cc -O2 -w -o test_clips test_clips.c -lm, then: test_clips <game folder> */
 #define _XOPEN_SOURCE 600
 #include <ftw.h>
@@ -14,6 +14,7 @@
 #include "clip.h"
 
 #define SHORT_SOUND "/Town2/death13.mpg"
+#define SHORT_SOUND_END 1.488
 
 static int clips, failed;
 
@@ -42,7 +43,7 @@ static int check(const char *path)
     int audio = plm_get_num_audio_streams(p), rate = plm_get_samplerate(p);
     double length = bare ? 0 : plm_get_duration(p), frame = 1 / plm_get_framerate(p);
     size_t end = strlen(path), tail = strlen(SHORT_SOUND);
-    int short_sound = end >= tail && !strcmp(path + end - tail, SHORT_SOUND);
+    int short_sound = end >= tail && !strcasecmp(path + end - tail, SHORT_SOUND);
     /* every frame of a bare stream, as Mad Dog McCree seeks to single frames of it */
     double step = bare ? frame : 1, allowed = bare ? .001 : .051;
     if (bare) while ((f = plm_decode_video(p))) length = f->time;
@@ -57,7 +58,7 @@ static int check(const char *path)
     plm_rewind(p);
     while ((s = plm_decode_audio(p))) audio_end = s->time;
     bad = fabs(last - length) > .2 || seekbad || first != 0 || !ok || !frames
-        || (bare ? audio : !audio || !rate || (fabs(audio_end - last) > .5 && !short_sound));
+        || (bare ? audio : !audio || !rate || fabs(audio_end - (short_sound ? SHORT_SOUND_END : last)) > (short_sound ? .01 : .5));
     if (bad || bare || short_sound) printf("%s hdr %d dur %.3f audio %d rate %d fps %.3f frames %d last %.3f first %.3f seekbad %d audio_end %.3f\n",
                     path, ok, length, audio, rate, plm_get_framerate(p), frames, last, first, seekbad, audio_end);
     plm_destroy(p);
