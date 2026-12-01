@@ -45,7 +45,7 @@ FAKE_WINE = r"""#!/bin/sh
 printf '%%s\n' "$(basename "$0") $*|$WINEPREFIX|$WINEDLLOVERRIDES|$WINEDEBUG|$PWD" >> '%s'
 echo "output of $1"
 [ "$1" = "$FAKE_FAIL" ] && exit 3
-[ "$1" = -k0 ] && [ -z "$FAKE_RUNNING" ] && exit 1
+[ "$1" = -k0 ] && eval "${FAKE_K0:-exit 1}"
 if [ "$1" = wineboot ]; then
   mkdir -p "$WINEPREFIX/dosdevices" "$WINEPREFIX/drive_c/windows/system32"
   ln -s / "$WINEPREFIX/dosdevices/d:"
@@ -68,7 +68,7 @@ def package(env, monkeypatch, tmp_path):
     monkeypatch.setenv("FMVRUN_RESOURCES", str(env.res))
     monkeypatch.setenv("FMVRUN_NO_DIALOG", "1")
     monkeypatch.setenv("FMVRUN_MESSAGE_FILE", str(tmp_path / "messages"))
-    for name in ("FAKE_FAIL", "FAKE_WAIT", "FAKE_RUNNING"):
+    for name in ("FAKE_FAIL", "FAKE_WAIT", "FAKE_K0"):
         monkeypatch.delenv(name, raising=False)
     (env.game_dir / "A.EXE").unlink()
     put(env.game_dir / "MDM" / "MDM.exe", b"OLD!")
@@ -155,15 +155,18 @@ def forget(package):
     (package.bottle / ".fmv-ready").write_bytes(b"\xff")
 
 
-def test_a_running_game_is_not_ended(package, monkeypatch):  # its launcher was killed, so nothing holds the lock
+@pytest.mark.parametrize("answer, message", [
+    ("exit 0", "still running"), ("exit 127", "Wine could not be started"), ("exit 2", "Wine could not be started"),
+    ("kill -9 $$", "Wine could not be started")])
+def test_a_running_game_is_not_ended(package, monkeypatch, answer, message):  # its launcher was killed, so nothing holds the lock
     run(package)
     save = put(package.bottle / "drive_c/KEEP.SAV", b"save")
     change_fragment(package)
-    monkeypatch.setenv("FAKE_RUNNING", "1")
+    monkeypatch.setenv("FAKE_K0", answer)
     assert main([]) == 4
-    assert "still running" in package.messages() and "wineserver -k" not in programs(package)
+    assert message in package.messages() and "wineserver -k" not in programs(package)
     assert save.read_bytes() == b"save" and (package.bottle / ".fmv-ready").is_file()
-    monkeypatch.delenv("FAKE_RUNNING")
+    monkeypatch.delenv("FAKE_K0")
     run(package)
     assert not save.exists() and "wineserver -k" not in programs(package)
 

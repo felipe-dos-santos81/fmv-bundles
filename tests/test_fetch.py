@@ -140,10 +140,10 @@ def test_status_that_may_pass_is_tried_again(download, pauses, code):
 
 
 @pytest.mark.parametrize("code", [400, 401, 403, 404, 410])
-def test_other_client_error_is_final(download, pauses, code):
+def test_other_client_error_is_final(download, pauses, capsys, code):
     with pytest.raises(urllib.error.HTTPError):
         download(status(code), GOOD)
-    assert pauses == []
+    assert pauses == [] and f"https://example.org/a: HTTPError: HTTP Error {code}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("answers", [[b"x", GOOD], [OSError(), b"x", GOOD], [Answer(b"x"), GOOD]])

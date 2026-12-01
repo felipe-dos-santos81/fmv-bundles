@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -366,10 +366,22 @@ def _keep_writable(old, new, patterns, patched):
         _sync(folder)
 
 
+def _delete_old(state):
+    """Delete work.old, when it is sure that the work that replaced it is on the disk."""
+    old = state / "work.old"
+    if os.path.lexists(old):
+        _sync(state)
+        _remove(old)
+
+
 def _build(game, found, state, res, progress):
     try:
         _remove(state / "work.tmp")
-        _remove(state / "work.old")
+        try:
+            _delete_old(state)
+        except OSError as e:
+            raise CannotPrepare(state, "The copy before the last one could not be deleted. If the game works, delete "
+                                       f"it yourself and start again:\n{state / 'work.old'}\n\n{e}") from e
         _fill_and_swap(game, found, state, res, progress)
     except Exception:
         _try_remove(state / "work.tmp")  # it can fill the disk
@@ -395,16 +407,17 @@ def _fill_and_swap(game, found, state, res, progress):
     if work.is_dir():
         work.rename(old)
     new.rename(work)
-    _sync(state)
-    _try_remove(old)
+    with suppress(OSError):  # a later launch tries again
+        _delete_old(state)
 
 
 def _recover(state):
     """Clean up after a prepare that was killed."""
     work, old = state / "work", state / "work.old"
     _try_remove(state / "work.tmp")
-    if work.exists():
-        _try_remove(old)
+    if work.exists():  # complete, and newer than work.old
+        with suppress(OSError):  # a later launch tries again
+            _delete_old(state)
     elif old.exists():
         (state / "prepared.json").unlink(missing_ok=True)  # a failed deletion may have left only a part of it
         old.rename(work)

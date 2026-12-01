@@ -39,9 +39,10 @@ def download(url, sha256, file):
         try:
             got = _download(url, file)
         except (OSError, http.client.HTTPException) as e:
-            if pause is None or _final(e):
-                raise
             problem = f"{type(e).__name__}: {e}"
+            if pause is None or _final(e):
+                print(f"{url}: {problem}", file=sys.stderr)
+                raise
         else:
             if got != sha256:
                 sys.exit(f"{url}: the SHA-256 is {got}, not {sha256}")

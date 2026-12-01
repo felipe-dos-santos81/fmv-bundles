@@ -582,7 +582,7 @@ def test_kept_saves_are_on_the_disk_before_the_old_ones_go(env, monkeypatch):
     work = run(env).work
     put(work / "SAVE.SAV", b"mine")
     put(work / "SLOT" / "1" / "B.SAV", b"mine")
-    synced, checked, fsync, remove = set(), [], os.fsync, prepare_module._try_remove
+    synced, checked, fsync, remove = set(), [], os.fsync, prepare_module._remove
 
     def spy(fd):
         fsync(fd)
@@ -596,7 +596,7 @@ def test_kept_saves_are_on_the_disk_before_the_old_ones_go(env, monkeypatch):
             checked.append([p for p in kept if p.stat().st_ino not in synced])
         remove(path)
     monkeypatch.setattr(os, "fsync", spy)
-    monkeypatch.setattr(prepare_module, "_try_remove", check)
+    monkeypatch.setattr(prepare_module, "_remove", check)
     run(env, NEWER)
     assert checked == [[]] and not (env.state / "work.old").exists()
 
@@ -619,6 +619,56 @@ def test_saves_that_cannot_be_written_to_the_disk(env, monkeypatch, code, folder
         else:  # the file system cannot do it for folders
             run(env, NEWER)
     assert (run(env, NEWER).work / "SAVE.SAV").read_bytes() == b"mine"
+
+
+@pytest.fixture
+def unsynced(env, monkeypatch):
+    """fsync fails: unsynced(folder) for that folder, unsynced() for everything."""
+    def start(folder=None):
+        def fail(fd):
+            if folder is None or os.fstat(fd).st_ino == folder.stat().st_ino:
+                raise OSError(errno.EBADF, os.strerror(errno.EBADF))
+        monkeypatch.setattr(os, "fsync", fail)
+    if os.name == "nt":
+        pytest.skip("folders are not synced")
+    return start
+
+
+def test_first_launch_syncs_nothing(env, unsynced):
+    unsynced()
+    assert run(env).work == env.state / "work"
+
+
+def test_old_work_is_kept_until_the_swap_is_on_the_disk(env, unsynced, monkeypatch):
+    put(run(env).work / "SAVE.SAV", b"mine")
+    with monkeypatch.context() as m:
+        real = os.fsync
+        unsynced(env.state)
+        p = run(env, NEWER)
+        put(p.work / "SAVE.SAV", b"later")
+        for _ in range(3):  # no launch is refused, and the old copy never replaces the newer one
+            assert run(env, NEWER) == p and (p.work / "SAVE.SAV").read_bytes() == b"later"
+            assert (env.state / "work.old" / "SAVE.SAV").read_bytes() == b"mine"
+        with pytest.raises(CannotPrepare) as e:  # a rebuild needs the name
+            run(env, replace(GAME, manifest_version=3))
+        assert str(env.state / "work.old") in str(e.value) and os.strerror(errno.EBADF) in str(e.value)
+        assert run(env, NEWER) == p and (p.work / "SAVE.SAV").read_bytes() == b"later"
+        m.setattr(os, "fsync", real)
+        work = run(env, replace(GAME, manifest_version=3)).work
+    assert (work / "SAVE.SAV").read_bytes() == b"later" and not (env.state / "work.old").exists()
+
+
+def test_killed_before_the_old_work_is_deleted(env, unsynced, monkeypatch):
+    work = run(env).work
+    put(env.state / "work.old" / "SAVE.SAV", b"mine")
+    with monkeypatch.context() as m:
+        real = os.fsync
+        unsynced(env.state)
+        assert run(env).work == work and (env.state / "work.old" / "SAVE.SAV").exists()
+        synced = []
+        m.setattr(os, "fsync", lambda fd: (real(fd), synced.append(os.fstat(fd).st_ino)))
+        run(env)
+    assert synced == [env.state.stat().st_ino] and not (env.state / "work.old").exists()
 
 
 # the innoextract step

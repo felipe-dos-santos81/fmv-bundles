@@ -52,9 +52,13 @@ def _delete_bottle(bottle, env, wineserver):
         # what still runs in it would write into the new one; the status is 1 when nothing runs
         if not ready.exists():  # only a setup that was cut short can run
             _run([wineserver, "-k"], env, stdout=subprocess.DEVNULL)
-        elif _run([wineserver, "-k0"], env, stdout=subprocess.DEVNULL) == 0:  # asks, and ends nothing
-            raise GameNotStarted("The game is still running. Close it, then start it again.\n\n"
-                                 "If you cannot see it, restart the computer.")
+        else:
+            status = _run([wineserver, "-k0"], env, stdout=subprocess.DEVNULL)  # asks, and ends nothing
+            if status == 0:
+                raise GameNotStarted("The game is still running. Close it, then start it again.\n\n"
+                                     "If you cannot see it, restart the computer.")
+            if status != 1:  # it did not answer
+                raise GameNotStarted(f"Wine could not be started:\n{wineserver}\n\nIt ended with status {status}.")
         ready.unlink(missing_ok=True)  # first, in case the deletion is cut short
     _remove(bottle)
 

@@ -134,7 +134,7 @@ def _run(argv):
             game = load_game(resource_dir() / "game.json")
             title = game.name
             state = state_dir(game.state_name)
-            if game.family == "wine":
+            if game.family == "wine" and system() != "windows":  # it has no prefix
                 wine.check_state(state)
             with locked(state):
                 _prepare_and_launch(game, args)
