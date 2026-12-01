@@ -17,7 +17,7 @@ They are in one folder. Delete it to reset the game; that deletes the saves too.
 | System | Folder |
 |---|---|
 | macOS | `~/Library/Application Support/The 11th Hour (fmv-bundles)` |
-| Linux | `~/.local/share/The 11th Hour (fmv-bundles)` (`$XDG_DATA_HOME/The 11th Hour (fmv-bundles)` if that variable is set) |
+| Linux | `~/.local/share/The 11th Hour (fmv-bundles)` (`$XDG_DATA_HOME/The 11th Hour (fmv-bundles)` if that variable is an absolute path) |
 | Windows | `%LOCALAPPDATA%\The 11th Hour (fmv-bundles)` |
 
 - `saves`: the saves. To keep playing from a previous ScummVM setup, copy its save files here.

@@ -65,7 +65,7 @@ Each game keeps them in one folder, named `<Game name> (fmv-bundles)`:
 | System | Where |
 |---|---|
 | macOS | `~/Library/Application Support/` |
-| Linux | `~/.local/share/` (`$XDG_DATA_HOME` if set) |
+| Linux | `~/.local/share/` (`$XDG_DATA_HOME` if it is an absolute path) |
 | Windows | `%LOCALAPPDATA%\` |
 
 The `saves` folder, `scummvm.ini` (or `dosbox.conf`) and the log of the last launch are in it. Deleting the folder resets the game and deletes the saves. The game's README has the details.

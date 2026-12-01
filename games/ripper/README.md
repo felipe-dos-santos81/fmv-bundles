@@ -17,7 +17,7 @@ They are in one folder. Delete it to reset the game; that deletes the saves too.
 | System | Folder |
 |---|---|
 | macOS | `~/Library/Application Support/Ripper (fmv-bundles)` |
-| Linux | `~/.local/share/Ripper (fmv-bundles)` (`$XDG_DATA_HOME/Ripper (fmv-bundles)` if that variable is set) |
+| Linux | `~/.local/share/Ripper (fmv-bundles)` (`$XDG_DATA_HOME/Ripper (fmv-bundles)` if that variable is an absolute path) |
 | Windows | `%LOCALAPPDATA%\Ripper (fmv-bundles)` |
 
 - `work/c/RIPPER`: the saves (`RIPPER*.SAV`), the game's own settings (`SETTINGS.DEF`) and screenshots (`SHOT*.PCX`).

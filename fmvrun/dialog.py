@@ -32,7 +32,8 @@ def _show(title, message):
     else:
         for cmd in (["zenity", "--error", "--no-markup", "--title", title, "--text", message],
                     ["kdialog", "--error", message, "--title", title],
-                    ["xmessage", message]):
+                    ["xmessage", message],
+                    ["notify-send", "--urgency=critical", title, message]):
             if shutil.which(cmd[0]) and _shown(cmd):
                 return
 

@@ -32,6 +32,13 @@ def test_state_dir_linux_default(monkeypatch, home):
     assert paths.state_dir("G") == home / ".local/share/G"
 
 
+@pytest.mark.parametrize("value", ["", ".", "data", "~/data"])
+def test_relative_xdg_data_home_is_ignored(monkeypatch, home, value):
+    monkeypatch.setenv("XDG_DATA_HOME", value)
+    monkeypatch.setattr(paths, "system", lambda: "linux")
+    assert paths.state_dir("G") == home / ".local/share/G"
+
+
 def test_translocated(monkeypatch):
     monkeypatch.setattr(paths, "system", lambda: "macos")
     monkeypatch.setattr(sys, "executable", "/private/var/folders/x/AppTranslocation/y/d/X.app/Contents/MacOS/x")
@@ -176,6 +183,16 @@ def test_next_dialog_program_when_one_does_not_start(dialog_programs, tmp_path):
     make("xmessage", "exit 0")
     dialog.alert("T", "m")
     assert calls() == ["xmessage m"]
+
+
+@pytest.mark.parametrize("others", [[], ["zenity", "kdialog", "xmessage"]])
+def test_notification_when_no_dialog_can_be_shown(dialog_programs, others):
+    make, calls = dialog_programs
+    for name in others:
+        make(name, "echo 'cannot open display' >&2; exit 1")
+    make("notify-send", "exit 0")
+    dialog.alert("T", "m")
+    assert calls()[len(others):] == ["notify-send --urgency=critical T m"]
 
 
 def test_dialog_programs_complain_in_english(dialog_programs, monkeypatch):
