@@ -18,7 +18,7 @@ from fmvrun.prepare import prepare as prepare_game
 from fmvrun.prepare import run_patch
 
 ROOT = Path(__file__).resolve().parent.parent
-BUNDLES = Path(os.environ.get("FMV_BUNDLES", "/mnt/sandisk/gog/fmv"))
+BUNDLES = Path(os.environ.get("FMV_BUNDLES", ""))
 DATA = {
     "phantasmagoria": "Phantasmagoria.app/Contents/Resources/game",
     "phantasmagoria2": "Phantasmagoria2.app/Contents/Resources/game",
@@ -28,7 +28,7 @@ DATA = {
     "gk2": "Gabriel-Knight2.app/Contents/Resources/game",
 }
 
-pytestmark = pytest.mark.skipif(not BUNDLES.is_dir(), reason="no game data here")
+pytestmark = pytest.mark.skipif(not os.environ.get("FMV_BUNDLES"), reason="FMV_BUNDLES is not set")
 scan = runpy.run_path(str(ROOT / "tools" / "make_manifest.py"))["scan"]
 
 
