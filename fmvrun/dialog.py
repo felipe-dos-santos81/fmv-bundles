@@ -1,0 +1,46 @@
+import os
+import shutil
+import subprocess
+import sys
+
+from .paths import system
+
+_MAC_SCRIPT = "on run argv\ndisplay alert (item 1 of argv) message (item 2 of argv)\nend run"
+
+
+def _show(title, message):
+    s = system()
+    if s == "macos":
+        subprocess.run(["osascript", "-e", _MAC_SCRIPT, title, message], check=False)
+    elif s == "windows":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, title, 0x10)
+    else:
+        for cmd in (["zenity", "--error", "--title", title, "--text", message],
+                    ["kdialog", "--error", message, "--title", title],
+                    ["xmessage", message]):
+            if shutil.which(cmd[0]):
+                subprocess.run(cmd, check=False)
+                return
+
+
+def alert(title, message):
+    """Never raises: this runs when something else has already gone wrong."""
+    try:
+        if sys.stderr is not None:
+            print(f"{title}: {message}", file=sys.stderr)
+    except Exception:
+        pass
+    if os.environ.get("FMVRUN_NO_DIALOG") == "1":
+        path = os.environ.get("FMVRUN_MESSAGE_FILE")
+        if path:
+            try:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(message + "\n")
+            except Exception:
+                pass
+        return
+    try:
+        _show(title, message)
+    except Exception:
+        pass
