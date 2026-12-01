@@ -1,6 +1,7 @@
 import configparser
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -447,6 +448,35 @@ def test_dll_replaces_another_spelling(package):
     run(package)
     assert [f.read_bytes() for f in (package.state / "work/MDM").iterdir() if f.suffix.lower() == ".dll"] == [b"player"]
     assert (package.game_dir / "MDM/PLAYER.DLL").read_bytes() == b"the game's"
+
+
+def from_game(package, **changes):
+    """WINE, whose input is the contents of a disc."""
+    (package.game_dir / "cd" / "MOVIE.AVI").unlink()
+    form = InputForm("folder", "the disc's contents", [FileCheck("MDM.exe", 4, sha(b"OLD!")), FileCheck("STATE.INI", 5)],
+                     [{"from_game": "", "to": "MDM"}])
+    config = {**CONFIG, "cd": None, "cd_label": None}
+    use(package, replace(WINE, inputs=[form], family_config=config, **changes))
+    (package.game_dir / "MDM").rename(package.game_dir.with_name("disc"))
+    shutil.rmtree(package.game_dir)
+    package.game_dir.with_name("disc").rename(package.game_dir)
+
+
+def test_dll_replaces_one_from_the_disc(package):
+    put(package.game_dir / "MDM" / "Player.dll", b"old")
+    from_game(package)
+    run(package)
+    assert [f.read_bytes() for f in (package.state / "work/MDM").iterdir() if f.suffix == ".dll"] == [b"player"]
+    assert (package.game_dir / "Player.dll").read_bytes() == b"old"
+
+
+def test_patched_program_is_another_edition(package):
+    put(package.game_dir / "MDM" / "MDM.exe", b"NEW!")
+    put(package.game_dir / "MDM" / "MDM.exe.orig", b"OLD!")
+    from_game(package)
+    assert main([]) == 2
+    assert "MDM.exe (has other contents)" in package.messages()
+    assert not (package.state / "work").exists()
 
 
 def test_dll_outside_the_working_copy_is_refused(package):

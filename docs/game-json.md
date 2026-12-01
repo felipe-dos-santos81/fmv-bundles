@@ -59,6 +59,8 @@ Images lie in the game folder or in folders directly in it (`Disc 1/x.cue`). Nam
 
 Files get the spelling of `patches`, else of `identify`, else the disc's; a single file gets that of `to`. A folder adds to what earlier steps wrote and replaces nothing. A single file replaces a file, never a folder. From an image the files are copied; from a disc given as a folder they are linked, and copied if `writable` names them.
 
+`{"from_game": "<file or folder>", "to": "<path>", "skip": ["<pattern>"]}` puts the player's folder that holds the files of `identify`, or a file or folder of it (`from_game`: `""` for all of it), into the working copy, as `from_disc` does with a disc given as a folder. `to` and `skip` are as there. Without such a step, a `folder` form has all of the player's folder at the top of the working copy; with one, only what the steps put there.
+
 `{"innoextract": "<setup program>", "subdir": "<folder>"}` unpacks a GOG installer into the working copy.
 
 | Field | Meaning |

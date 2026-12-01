@@ -301,6 +301,62 @@ def test_steps_build_the_copy_of_other_forms(env, monkeypatch):
     assert contents(p.work) == {"A.EXE": b"NEW!", "A.EXE.orig": b"OLD!"}
 
 
+def from_game(env, *steps, **changes):
+    form = replace(FOLDER, assemble=[{"to": "MDM", **step} for step in steps])
+    patches = [{**GAME.patches[0], "dir": "MDM"}]
+    return run(env, replace(GAME, **{"inputs": [form], "patches": patches, **changes}))
+
+
+def paths_of(folder):
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if not p.is_dir())
+
+
+@pytest.mark.parametrize("above", [".", "my disc"])
+def test_from_game(env, above):
+    put(env.game_dir / "E3" / "CLIP.MPG", b"press")
+    put(env.game_dir / "put your game here.txt", b"")
+    if above != ".":
+        env.game_dir.rename(env.game_dir.with_name("aside"))
+        env.game_dir.mkdir()
+        env.game_dir.with_name("aside").rename(env.game_dir / above)
+    work = from_game(env, {"from_game": "", "skip": ["e3"]}).work
+    assert paths_of(work) == ["MDM/A.EXE", "MDM/A.EXE.orig", "MDM/DATA/MOVIE.AVI"]  # nothing at the top
+    assert (work / "MDM/A.EXE").read_bytes() == b"NEW!"
+    assert (env.game_dir / above / "A.EXE").read_bytes() == b"OLD!"
+    assert (work / "MDM/DATA/MOVIE.AVI").is_symlink()
+
+
+def test_from_game_copies_the_folder_of_a_wine_game(env):
+    work = from_game(env, {"from_game": ""}, family="wine", family_config={"dir": "MDM"}).work
+    assert not [p for p in work.rglob("*") if p.is_symlink()]
+
+
+def test_from_game_spelling(env):
+    """Of the patches, else of the manifest, else the player's."""
+    (env.game_dir / "A.EXE").rename(env.game_dir / "a.exe")
+    (env.game_dir / "DATA").rename(env.game_dir / "Data")
+    (env.game_dir / "Data/MOVIE.AVI").rename(env.game_dir / "Data/movie.avi")
+    put(env.game_dir / "other.txt", b"")
+    assert paths_of(from_game(env, {"from_game": ""}).work) == [
+        "MDM/A.EXE", "MDM/A.EXE.orig", "MDM/DATA/MOVIE.AVI", "MDM/other.txt"]
+
+
+def test_from_game_of_a_path(env):
+    work = from_game(env, {"from_game": "data", "to": "c"}, {"from_game": "DATA/movie.avi", "to": "INTRO.AVI"},
+                     patches=[]).work
+    assert paths_of(work) == ["INTRO.AVI", "c/MOVIE.AVI"]
+
+
+@pytest.mark.parametrize("step, reason", [
+    ({"from_game": "NONE"}, "NONE"), ({"from_game": "../x"}, r"\.\./x"), ({"from_game": "/etc"}, "/etc"),
+    ({"from_game": "", "to": "../x"}, r"\.\./x"), ({"from_game": "", "to": "/x"}, "/x"),
+    ({"from_game": "A.EXE", "to": "."}, "folder")])
+def test_bad_from_game(env, step, reason):
+    with pytest.raises(CannotPrepare, match=reason):
+        from_game(env, step)
+    assert not (env.state / "work").exists() and not (env.state / "x").exists()
+
+
 def test_unknown_step_raises_cannot_prepare(env):
     form = replace(GAME.inputs[0], assemble=[{"brew": "x"}])
     with pytest.raises(CannotPrepare, match="brew"):
