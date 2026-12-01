@@ -4,6 +4,7 @@
 under Rosetta 2, 32-bit code enters 64-bit code with a far call and returns with a far return (`lretq`),
 because Rosetta's far jumps between the two can land in the wrong mode and crash the program.
 On any other processor it runs Wine's own code path. The changes are marked "Rosetta".
+Compared with the source of the bundles, only the notice of change in the header comment is new.
 
 The `.def` files list the same exports as Wine's `wow64cpu.spec`, and the imports.
 

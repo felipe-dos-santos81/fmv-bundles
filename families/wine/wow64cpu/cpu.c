@@ -12,6 +12,8 @@
  * 32->64 thunks use lcall and the 64->32 returns use lretq. CrossOver ships
  * the same approach. Changes are marked "Rosetta".
  *
+ * Modified 2026 for fmv-bundles; the change is described in README.md.
+ *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
  * License as published by the Free Software Foundation; either
