@@ -39,7 +39,7 @@ def smoke(game, system, out):
         unpacked, home, message = Path(temp, "unpacked"), Path(temp, "home"), Path(temp, "message.txt")
         unpacked.mkdir()
         home.mkdir()
-        name = f"{short_name(game)}-{system}"
+        name = f"{game.id}-{system}"
         unpack(system, out / (f"{name}.tar.xz" if system == "linux" else f"{name}.zip"), unpacked)
         package = unpacked / name
         app = package / f"{short_name(game)}.app"

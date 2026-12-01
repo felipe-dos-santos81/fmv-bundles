@@ -84,10 +84,10 @@ exit 2
 
 
 def smoke(tmp_path, launcher=LAUNCHER, dosbox="#!/bin/sh\n"):
-    package = tmp_path / "package" / "Demo-Game-linux"
+    package = tmp_path / "package" / "demo-linux"
     put(package / "demo", launcher.encode()).chmod(0o755)
     put(package / "res" / "runtime" / "dosbox", dosbox.encode()).chmod(0o755)
-    with tarfile.open(tmp_path / "Demo-Game-linux.tar.xz", "w:xz") as tar:
+    with tarfile.open(tmp_path / "demo-linux.tar.xz", "w:xz") as tar:
         tar.add(package, package.name)
     smoke_test.smoke(replace(GAME, id="demo"), "linux", tmp_path)
 

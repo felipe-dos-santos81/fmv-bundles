@@ -92,7 +92,7 @@ class Builder:
         for option, value in options.items():
             argv += [f"--{option}", str(value)]
         build_package.main(argv)
-        return self.out / f"Demo Game-{system}"
+        return self.out / f"{game.id}-{system}"
 
 
 @pytest.fixture
@@ -154,7 +154,7 @@ def test_macos_app(builder):
     assert os.readlink(contents / "Frameworks" / "base_library.zip") == "../Resources/base_library.zip"
 
 
-def test_ids_fit_a_bundle_identifier():
+def test_ids_fit_a_bundle_identifier_and_a_file_name():
     for game_file in (ROOT / "games").glob("*/game.json"):
         assert re.fullmatch("[A-Za-z0-9.-]+", game_file.parent.name)
 
@@ -164,7 +164,7 @@ def test_macos_signs_last_and_archives(builder):
     (sign, at_signing), (archive, _) = builder.commands
     app = str(package / "Demo Game.app")
     assert sign == ["codesign", "--force", "--deep", "-s", "-", app]
-    assert archive == ["ditto", "-c", "-k", "--keepParent", str(package), str(builder.out / "Demo Game-macos.zip")]
+    assert archive == ["ditto", "-c", "-k", "--keepParent", str(package), str(builder.out / "demo-macos.zip")]
     assert at_signing == listing(builder.out)
 
 
@@ -177,14 +177,14 @@ def test_macos_packages_are_made_on_macos(builder, monkeypatch):
 
 def test_linux_archive(builder):
     builder.build("linux")
-    with tarfile.open(builder.out / "Demo Game-linux.tar.xz", "r:xz") as tar:
+    with tarfile.open(builder.out / "demo-linux.tar.xz", "r:xz") as tar:
         members = tar.getmembers()
     by_name = {m.name: m for m in members}
     assert {(m.uid, m.gid, m.uname, m.gname) for m in members} == {(0, 0, "", "")}
-    assert by_name["Demo Game-linux/demo"].mode & 0o111
-    assert by_name["Demo Game-linux/res/runtime/dosbox-link"].issym()
-    files = listing(builder.out / "Demo Game-linux")
-    assert set(by_name) == {"Demo Game-linux"} | {f"Demo Game-linux/{path}" for path in files}
+    assert by_name["demo-linux/demo"].mode & 0o111
+    assert by_name["demo-linux/res/runtime/dosbox-link"].issym()
+    files = listing(builder.out / "demo-linux")
+    assert set(by_name) == {"demo-linux"} | {f"demo-linux/{path}" for path in files}
     assert [m.name.split("/") for m in members] == sorted(m.name.split("/") for m in members)
 
 
@@ -192,10 +192,10 @@ def test_windows_archive(builder):
     game = replace(DEMO, state_name="Démo (fmv-bundles)")
     builder.game(game)
     builder.build("windows", game)
-    with zipfile.ZipFile(builder.out / "Démo-windows.zip") as archive:
+    with zipfile.ZipFile(builder.out / "demo-windows.zip") as archive:
         names = archive.namelist()
         assert archive.testzip() is None
-    assert "Démo-windows/Démo.exe" in names and "Démo-windows/game/PUT YOUR GAME HERE.txt" in names
+    assert "demo-windows/Démo.exe" in names and "demo-windows/game/PUT YOUR GAME HERE.txt" in names
     assert names == sorted(names)
 
 
@@ -300,7 +300,7 @@ def test_a_wine_game_on_windows(builder, wine):
     # a player who opens one would redirect other programs to a DLL that is not there
     assert listing(res / "fixes") == {"settings.ini", "font-LICENSE.txt", "ddraw.base.ini"}
     assert listing(package / "licenses") >= {"cncddraw.txt", "mingw-w64-runtime.txt", "pl_mpeg.txt"}
-    assert (builder.out / "Demo Game-windows.zip").is_file()
+    assert (builder.out / "demo-windows.zip").is_file()
 
 
 def test_pl_mpeg_licence_goes_with_the_players(builder, wine):

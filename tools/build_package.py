@@ -251,7 +251,7 @@ def build(game, system, runtimes, shims, launcher, out):
             sys.exit(f"{game.id} needs --runtime {name}=DIR")
     runtimes = {name: runtimes[name] for name in needed_runtimes(game, system)}
     wow64cpu = system == "macos" and game.family_config.get("wow64cpu", False)
-    package = out / f"{short_name(game)}-{system}"
+    package = out / f"{game.id}-{system}"
     if package.exists():
         shutil.rmtree(package)
     package.mkdir(parents=True)

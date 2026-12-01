@@ -10,21 +10,21 @@ Packages that start old FMV adventure games in a window on a modern computer. Ea
 
 ## Games
 
-| Game | Engine | Release |
-|---|---|---|
-| Phantasmagoria | ScummVM | planned for the first release |
-| Phantasmagoria 2: A Puzzle of Flesh | ScummVM | planned for the first release |
-| The 7th Guest | ScummVM | planned for the first release |
-| The 11th Hour | ScummVM | planned for the first release |
-| The Beast Within: A Gabriel Knight Mystery (Gabriel Knight 2) | ScummVM | planned for the first release |
-| Ripper | DOSBox | not released yet: the patch files are not added |
-| The X-Files, Black Dahlia, Crime Patrol, Who Shot Johnny Rock?, Mad Dog McCree, Mad Dog II | Wine | not released yet; planned, with no date |
+| Game | Id | Engine | Release |
+|---|---|---|---|
+| Phantasmagoria | `phantasmagoria` | ScummVM | planned for the first release |
+| Phantasmagoria 2: A Puzzle of Flesh | `phantasmagoria2` | ScummVM | planned for the first release |
+| The 7th Guest | `t7g` | ScummVM | planned for the first release |
+| The 11th Hour | `11h` | ScummVM | planned for the first release |
+| The Beast Within: A Gabriel Knight Mystery (Gabriel Knight 2) | `gk2` | ScummVM | planned for the first release |
+| Ripper | `ripper` | DOSBox | not released yet: the patch files are not added |
+| The X-Files, Black Dahlia, Crime Patrol, Who Shot Johnny Rock?, Mad Dog McCree, Mad Dog II | | Wine | not released yet; planned, with no date |
 
 Each game has a `games/<id>/README.md` with the edition that works, how to supply your files, and its known limits.
 
 ## Use a package
 
-1. Unpack the package for your system.
+1. Unpack the package for your system: `<id>-macos.zip`, `<id>-windows.zip` or `<id>-linux.tar.xz`. It makes a folder with the same name.
 2. Do the steps for your system below.
 3. Put your own copy of the game into the folder `game`. The file `PUT YOUR GAME HERE.txt` in it says what is accepted. If the copy is a wrong edition, the launcher says which edition works and which file differs.
 4. Start the game.
