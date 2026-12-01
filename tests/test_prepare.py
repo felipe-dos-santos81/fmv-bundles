@@ -380,7 +380,156 @@ def test_killed_rebuild_never_leaves_a_marker_of_another_source(env):
     assert line > 100
 
 
+# folders and files that resist deletion
+
+NEWER = replace(GAME, manifest_version=2)
+
+
+@pytest.fixture
+def modes(tmp_path):
+    """Makes folders read-only and gives the permission back at the end, so that pytest can delete them."""
+    if os.name != "posix" or os.geteuid() == 0:
+        pytest.skip("folder modes do not stop this user")
+    yield lambda path, mode=0o555: path.chmod(mode)
+    for folder, names, _ in os.walk(tmp_path):
+        for name in names:
+            path = Path(folder) / name
+            if not path.is_symlink():
+                path.chmod(0o755)
+
+
+def test_read_only_folder_in_the_old_work(env, modes):
+    work = run(env).work
+    put(work / "SAVE.SAV", b"mine")
+    modes(put(work / "locked" / "sub" / "x", b"x").parent)
+    modes(work / "locked")
+    p = run(env, NEWER)
+    assert (p.work / "SAVE.SAV").read_bytes() == b"mine"
+    assert sorted(os.listdir(env.state)) == ["prepared.json", "work"]
+    assert run(env, NEWER) == p
+
+
+@pytest.mark.parametrize("mode", [0o555, 0o000])
+def test_read_only_folder_in_a_left_over_copy(env, modes, mode):
+    modes(put(env.state / "work.tmp" / "locked" / "sub" / "x", b"x").parent, 0o555)
+    modes(env.state / "work.tmp" / "locked", mode)
+    modes(env.state / "work.tmp")
+    p = run(env)
+    assert sorted(os.listdir(env.state)) == ["prepared.json", "work"] and (p.work / "A.EXE").exists()
+
+
+def test_deleting_never_changes_the_players_modes(env, modes, tmp_path):
+    read_only = put(tmp_path / "elsewhere" / "x", b"x")
+    read_only.chmod(0o444)
+    modes(read_only.parent)
+    (env.game_dir / "A.EXE").chmod(0o444)
+    tmp = put(env.state / "work.tmp" / "locked" / "own", b"x").parent
+    (tmp / "folder").symlink_to(read_only.parent)
+    (tmp / "file").symlink_to(read_only)
+    os.link(env.game_dir / "A.EXE", tmp / "hard")
+    (tmp / "own").chmod(0o444)
+    modes(tmp)
+    run(env)
+    assert not (env.state / "work.tmp").exists()
+    paths = (read_only, read_only.parent, env.game_dir / "A.EXE")
+    assert [p.stat().st_mode & 0o777 for p in paths] == [0o444, 0o555, 0o444]
+
+
+def undeletable(monkeypatch, name):
+    real = shutil.rmtree
+
+    def refuse(path, *args, **kwargs):
+        if Path(path).name == name:
+            raise PermissionError(errno.EACCES, "in use", str(path))
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(shutil, "rmtree", refuse)
+
+
+def test_old_work_that_cannot_be_deleted_does_not_stop_the_launch(env, monkeypatch):
+    put(run(env).work / "SAVE.SAV", b"mine")
+    with monkeypatch.context() as m:
+        undeletable(m, "work.old")
+        p = run(env, NEWER)
+        assert (p.work / "SAVE.SAV").read_bytes() == b"mine" and (env.state / "work.old").exists()
+        assert run(env, NEWER) == p
+        with pytest.raises(CannotPrepare, match="in use"):  # a rebuild needs the name; nothing is lost
+            run(env, replace(GAME, manifest_version=3))
+        assert (p.work / "SAVE.SAV").read_bytes() == b"mine" and run(env, NEWER) == p
+    run(env, NEWER)
+    assert not (env.state / "work.old").exists()
+
+
+def test_left_over_copy_that_cannot_be_deleted_does_not_stop_a_prepared_game(env, monkeypatch):
+    p = run(env)
+    put(env.state / "work.tmp" / "x", b"")
+    undeletable(monkeypatch, "work.tmp")
+    assert run(env) == p
+
+
+def test_half_deleted_old_work_is_not_taken_for_a_complete_one(env):
+    work = run(env).work
+    put(work / "SAVE.SAV", b"mine")
+    work.rename(env.state / "work.old")
+    (env.state / "work.old" / "A.EXE").unlink()
+    p = run(env)
+    assert (p.work / "A.EXE").read_bytes() == b"NEW!" and (p.work / "SAVE.SAV").read_bytes() == b"mine"
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_failed_build_leaves_no_copy(env, monkeypatch, cleanup_fails):
+    work = run(env).work
+    put(work / "SAVE.SAV", b"mine")
+    real = prepare_module.link_tree
+
+    def full(*args):
+        real(*args)
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    monkeypatch.setattr(prepare_module, "link_tree", full)
+    if cleanup_fails:
+        undeletable(monkeypatch, "work.tmp")
+    with pytest.raises(CannotPrepare, match=os.strerror(errno.ENOSPC)):
+        run(env, NEWER)
+    assert (env.state / "work.tmp").exists() == cleanup_fails
+    assert (work / "SAVE.SAV").read_bytes() == b"mine" and (work / "A.EXE").read_bytes() == b"NEW!"
+
+
+def test_failed_patch_leaves_no_copy(env):
+    env.script("assert False, 'bad'")
+    with pytest.raises(PatchFailed, match="bad"):
+        run(env)
+    assert os.listdir(env.state) == []
+
+
+def test_failed_swap_keeps_the_saves(env, monkeypatch):
+    put(run(env).work / "SAVE.SAV", b"mine")
+    real = Path.rename
+
+    def refuse(self, target):
+        if self.name == "work.tmp":
+            raise PermissionError(errno.EACCES, "in use")
+        return real(self, target)
+    with monkeypatch.context() as m:
+        m.setattr(Path, "rename", refuse)
+        with pytest.raises(CannotPrepare, match="in use"):
+            run(env, NEWER)
+    assert (run(env, NEWER).work / "SAVE.SAV").read_bytes() == b"mine"
+
+
 # link_tree
+
+def test_patched_file_outside_the_manifest_gets_the_patch_spelling(env):
+    put(env.game_dir / "data" / "b.exe", b"OLD!")
+    env.script("import sys; open(sys.argv[1] + '/B.EXE', 'wb').write(b'NEW!')")
+    game = replace(GAME, patches=[{"script": "patch.py", "dir": "Data", "files": {"B.EXE": sha(b"OLD!")}}])
+    found = contents(run(env, game).work)  # the manifest has DATA/MOVIE.AVI
+    assert found == {"A.EXE": b"OLD!", "Data/B.EXE": b"NEW!", "Data/B.EXE.orig": b"OLD!", "Data/MOVIE.AVI": b"movie"}
+
+
+def test_patch_spelling_wins_over_the_manifest(env):
+    env.script("import sys; open(sys.argv[1] + '/a.Exe', 'wb').write(b'NEW!')")
+    game = replace(GAME, patches=[{"script": "patch.py", "dir": ".", "files": {"a.Exe": sha(b"OLD!")}}])
+    assert contents(run(env, game).work) == {"a.Exe": b"NEW!", "a.Exe.orig": b"OLD!", "DATA/MOVIE.AVI": b"movie"}
+
 
 def test_link_tree_uses_manifest_spelling(env):
     put(env.game_dir / "resmap.000", b"map")

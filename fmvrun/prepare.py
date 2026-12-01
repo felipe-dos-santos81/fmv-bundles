@@ -58,11 +58,34 @@ def inside(work: Path, rel: str) -> Path:
     return work / rel
 
 
+def _clear_read_only(root):
+    """Let root be deleted, without touching what is linked: that is the player's."""
+    root.chmod(root.stat().st_mode | stat.S_IRWXU)
+    for folder, folders, names in os.walk(root):  # top down: a folder is opened up before it is read
+        for path in (Path(folder) / name for name in folders + names):
+            info = path.lstat()
+            if stat.S_ISDIR(info.st_mode) and not path.is_junction():
+                path.chmod(info.st_mode | stat.S_IRWXU)
+            elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:  # Windows cannot delete a read-only file
+                path.chmod(info.st_mode | stat.S_IWUSR)
+
+
 def _remove(path):
     if path.is_symlink() or path.is_file():
         path.unlink()
     elif path.exists():
-        shutil.rmtree(path)
+        try:
+            shutil.rmtree(path)
+        except PermissionError:
+            _clear_read_only(path)
+            shutil.rmtree(path)
+
+
+def _try_remove(path):
+    try:
+        _remove(path)
+    except OSError:
+        pass  # a later launch tries again
 
 
 def _copy(src, dst):
@@ -100,13 +123,13 @@ def link_tree(src: Path, dst: Path, copy: Iterable[str] = (), names: Mapping[str
     """
     src, copy = src.absolute(), list(copy)
     spelling = dict(names)
-    for path in names.values():
+    for path in names.values():  # the first path that names a folder spells it
         for parent in PurePosixPath(path).parents:
             spelling.setdefault(str(parent).lower(), str(parent))
 
     def mirror(folder, prefix, above):
         (dst / prefix).mkdir(parents=True, exist_ok=True)
-        entries = [(spelling.get((prefix + name).lower(), prefix + name), folder / name)
+        entries = [(prefix + PurePosixPath(spelling.get((prefix + name).lower(), name)).name, folder / name)
                    for name in os.listdir(folder) if not name.startswith(".") and name.lower() != PLACEHOLDER]
         # the order of game.resolve, so that of several spellings the verified one comes first
         for rel, item in sorted(entries, key=lambda e: (PurePosixPath(e[0]).name != e[1].name, e[1].name)):
@@ -196,12 +219,25 @@ def _keep_writable(old, new, patterns, patched):
 
 
 def _build(game, found, state, res, progress):
+    try:
+        _remove(state / "work.tmp")
+        _remove(state / "work.old")
+        _fill_and_swap(game, found, state, res, progress)
+    except Exception:
+        _try_remove(state / "work.tmp")  # it can fill the disk
+        raise
+
+
+def _fill_and_swap(game, found, state, res, progress):
     new, work, old = state / "work.tmp", state / "work", state / "work.old"
     patched = [(PurePosixPath(p["dir"]) / name).as_posix() for p in game.patches for name in p["files"]]
     progress("Preparing the game files")
     new.mkdir()
     if found.form.form == "folder":
-        link_tree(found.root, new, game.writable, {c.path.lower(): c.path for c in found.form.identify})
+        names = {path.lower(): path for path in patched}  # the scripts open these exact names
+        for check in found.form.identify:
+            names.setdefault(check.path.lower(), check.path)
+        link_tree(found.root, new, game.writable, names)
     for step in found.form.assemble:
         _run_step(step, found, new, res, progress)
     for patch in game.patches:
@@ -215,16 +251,17 @@ def _build(game, found, state, res, progress):
     if work.is_dir():
         work.rename(old)
     new.rename(work)
-    _remove(old)
+    _try_remove(old)
 
 
 def _recover(state):
     """Clean up after a prepare that was killed."""
     work, old = state / "work", state / "work.old"
-    _remove(state / "work.tmp")
+    _try_remove(state / "work.tmp")
     if work.exists():
-        _remove(old)
+        _try_remove(old)
     elif old.exists():
+        (state / "prepared.json").unlink(missing_ok=True)  # a failed deletion may have left only a part of it
         old.rename(work)
 
 
