@@ -1,11 +1,9 @@
 import os
 import shutil
-from contextlib import closing
 from pathlib import Path
 
 from fmvrun.families import Launch
-from fmvrun.game import NoGameFound
-from fmvrun.images import Disc
+from fmvrun.images import MODES, _track
 from fmvrun.paths import runtime_program
 from fmvrun.prepare import CannotPrepare, Prepared
 
@@ -13,25 +11,18 @@ MAX_NAME = 255  # bytes that DOSBox Staging reads of a FILE name with spaces (Ge
 
 
 def _cue(image):
-    """The cue sheet of image, with the track's full path."""
-    with closing(Disc(image)) as disc:
-        track = disc.sources[-1]
-    name = os.fsencode(track)
+    """A cue sheet for the data track of image, with the track's full path."""
+    track, start, *sector = _track(image) if image.suffix.lower() == ".cue" else (image, 0, 2048, 0)
+    name, mode = os.fsencode(track), next(mode for mode, value in MODES.items() if value == tuple(sector))
     if len(name) > MAX_NAME or any(c in name for c in b'"\r\n'):
         raise CannotPrepare(track, "DOSBox cannot open a path that is this long or has a quotation mark or a line "
                                    "break. Move the game to another folder.")
-    if image.suffix.lower() == ".cue":
-        lines = image.read_bytes().removeprefix(b"\xef\xbb\xbf").splitlines()
-    else:
-        lines = [b"FILE disc.iso BINARY", b"  TRACK 01 MODE1/2048", b"    INDEX 01 00:00:00"]
-    # shortcut: every FILE becomes the data track's; a game with audio tracks in files of their own needs each one
-    return b"".join(b'FILE "%b" %b\n' % (name, line.split()[-1]) if line.upper().split()[:1] == [b"FILE"]
-                    else line + b"\n" for line in lines)
+    if start:
+        raise CannotPrepare(image, "DOSBox cannot read a data track that does not start where its file starts.")
+    return b'FILE "%b" BINARY\n  TRACK 01 %b\n    INDEX 01 00:00:00\n' % (name, mode.encode())
 
 
 def command(p: Prepared, res: Path) -> Launch:
-    if any(disc.is_dir() for disc in p.discs.values()):  # DOSBox mounts here only images
-        raise NoGameFound(p.source)
     conf = p.state / "dosbox.conf"
 
     def write_settings():

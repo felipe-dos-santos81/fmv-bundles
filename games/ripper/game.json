@@ -9,6 +9,7 @@
   "inputs": [
     {
       "form": "images",
+      "images_only": true,
       "label": "images of the six CDs (.cue with .bin, or .iso; not folders)",
       "identify": [
         {"path": "INSTALL.EXE", "size": 331619, "disc": "RIPPER1"},

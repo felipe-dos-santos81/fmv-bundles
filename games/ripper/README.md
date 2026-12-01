@@ -32,9 +32,8 @@ DOSBox also makes a few empty folders in its own settings folder. Your own DOSBo
 - All six discs are mounted at once and `TAKE2.INI` tells the game to read each from its own drive, so there is no swapping.
 - `TAKE2.INI` is ours. Do not run SETUP: it may remove `game on hd`, which makes that work.
 - `fixes/patch_mouse.py` halves the mouse speed in a copy of `RIPPER.EXE`. The game's cursor is relative, so it can be offset from the pointer: sweep the pointer across to the opposite edge.
-- The mouse is never captured, unless you press DOSBox's capture key (Ctrl+F10; Cmd+F10 on macOS).
+- The mouse is never captured, unless you press DOSBox's capture key (Ctrl+F10; Cmd+F10 on macOS) or go to fullscreen (Alt+Enter; Option+Enter on macOS), which also captures it, except with more than one display.
 - The game folder may not have a quotation mark in its path, and the path of an image may have at most 255 bytes.
-- On Linux and Windows Ctrl+P, the game's screenshot key, pauses DOSBox.
 
 ## Status
 
