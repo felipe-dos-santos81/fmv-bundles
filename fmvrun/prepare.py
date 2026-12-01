@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -103,6 +104,22 @@ def _copy(src, dst):
     _remove(dst)  # it may be a link
     shutil.copyfile(src, dst)
     dst.chmod(src.stat().st_mode & 0o777 | stat.S_IRUSR | stat.S_IWUSR)
+
+
+def _sync(path):
+    """Have the system write a file or the names in a folder to the disk now."""
+    if path.is_file():
+        with path.open("r+b") as f:
+            os.fsync(f.fileno())
+    elif os.name != "nt":  # Windows cannot open a folder
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        except OSError as e:
+            if e.errno not in (errno.EINVAL, errno.ENOTSUP):  # some file systems cannot do it for folders
+                raise
+        finally:
+            os.close(fd)
 
 
 def _link_or_copy(src, dst):
@@ -267,6 +284,10 @@ def _innoextract(game, step, found, work, res, progress):
         if status:
             last = "\n".join(output.splitlines()[-10:])
             raise CannotPrepare(work, f"{setup.name} could not be unpacked (status {status}).\n\n{last}")
+        for line in output.splitlines():  # -s leaves only warnings
+            progress(f"innoextract: {line}")
+        if "subdir" in step and not inside(Path(folder), step["subdir"]).is_dir():
+            raise CannotPrepare(work, f"{setup.name} did not unpack to a folder {step['subdir']}.")
         # GOG's installers have the game either in app or at the top, with other folders beside it
         places = [place for sub in dict.fromkeys((step.get("subdir", "app"), "app", "."))
                   if (place := inside(Path(folder), sub)).is_dir()]
@@ -333,10 +354,16 @@ def _keep_writable(old, new, patterns, patched):
     for rel in list(_writable(new, patterns)):
         if rel.lower() in replaced:
             (new / rel).unlink()
+    folders = set()
     for rel in kept:
         folder = _existing(new, PurePosixPath(rel).parts[:-1])
         folder.mkdir(parents=True, exist_ok=True)
-        _copy(old / rel, folder / PurePosixPath(rel).name)
+        file = folder / PurePosixPath(rel).name
+        _copy(old / rel, file)
+        _sync(file)  # the old one is deleted soon
+        folders.update(p for p in file.parents if p.is_relative_to(new))
+    for folder in folders:
+        _sync(folder)
 
 
 def _build(game, found, state, res, progress):
@@ -368,6 +395,7 @@ def _fill_and_swap(game, found, state, res, progress):
     if work.is_dir():
         work.rename(old)
     new.rename(work)
+    _sync(state)
     _try_remove(old)
 
 
