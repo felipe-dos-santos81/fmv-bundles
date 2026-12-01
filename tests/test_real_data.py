@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from fmvrun.images import Disc
+
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLES = Path(os.environ.get("FMV_BUNDLES", "/mnt/sandisk/gog/fmv"))
 DATA = {
@@ -70,3 +72,22 @@ def test_t7g_menu(tmp_path):
     assert len(new) == len(old)
     assert new[:start] == old[:start] and new[start + size:] == old[start + size:]
     assert new[start:start + size] != old[start:start + size]
+
+
+def test_ripper_discs(tmp_path):
+    """Disc 4 has an entry whose two copies of the extent disagree."""
+    folder = BUNDLES / "Ripper.app" / "Contents" / "Resources" / "cd"
+    if not folder.is_dir():
+        pytest.skip("no Ripper discs here")
+    labels = []
+    for number in range(1, 7):
+        disc = Disc(folder / f"RIPPER{number}.cue")
+        files = dict(disc.files())
+        labels.append(disc.label)
+        assert files
+        if number == 1:
+            name, size = max(files.items(), key=lambda f: f[1])
+            disc.extract(name, tmp_path)
+            assert size and (tmp_path / name).stat().st_size == size
+        disc.close()
+    assert labels == [f"RIPPER{number}" for number in range(1, 7)]

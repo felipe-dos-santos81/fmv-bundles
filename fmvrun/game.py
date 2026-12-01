@@ -2,9 +2,10 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable
-from dataclasses import MISSING, dataclass, fields
-from pathlib import Path, PureWindowsPath
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import MISSING, dataclass, field, fields
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import UnionType
 from typing import BinaryIO, get_origin
 
@@ -49,18 +50,19 @@ class Found:
     form: InputForm
     root: Path
     discs: dict[str, Path]  # volume label -> image or folder
+    image_sizes: dict[str, int] = field(default_factory=dict)  # every file that the images consist of
 
 
 class NoGameFound(Exception):
-    def __init__(self, game_dir):
+    def __init__(self, game_dir, unread=()):
         super().__init__(f"no game files in {game_dir}")
-        self.game_dir = game_dir
+        self.game_dir, self.unread = game_dir, unread
 
 
 class WrongEdition(Exception):
-    def __init__(self, game, path, reason):
+    def __init__(self, game, path, reason, unread=()):
         super().__init__(f"{path}: {reason}")
-        self.game, self.path, self.reason = game, path, reason
+        self.game, self.path, self.reason, self.unread = game, path, reason, unread
 
 
 def _build(cls, data, where):
@@ -168,72 +170,171 @@ def resolve(root: Path, rel: str, listings: dict | None = None) -> Path | None:
     return found[0] if found else None
 
 
+def matches(rel: str, patterns: Iterable[str]) -> bool:
+    """Whether a pattern names rel or a folder that holds it. As in fnmatch, * also matches a /."""
+    path = PurePosixPath(rel.lower())
+    return any(fnmatchcase(str(p), pattern.lower()) for p in (path, *path.parents[:-1]) for pattern in patterns)
+
+
+def speller(names: Mapping[str, str]) -> Callable[[str], str]:
+    """A function that gives a path the spelling that names (lower-case path -> spelling) has for it."""
+    spelling = dict(names)
+    for path in names.values():  # the first path that names a folder spells it
+        for parent in PurePosixPath(path).parents:
+            spelling.setdefault(str(parent).lower(), str(parent))
+
+    def spell(path):
+        done = ""
+        for part in path.split("/"):
+            done += PurePosixPath(spelling.get((done + part).lower(), part)).name + "/"
+        return done[:-1]
+
+    return spell
+
+
 @dataclass(frozen=True)
 class _Item:
     size: int
     open: Callable[[], BinaryIO]
 
 
-def _locate(form, root, listings):
-    """The input's items, in the order of form.identify (None: not there), and its discs."""
-    items = []
-    for check in form.identify:
-        path = None if form.form == "images" else resolve(root, check.path, listings)
-        items.append(_Item(path.stat().st_size, lambda p=path: p.open("rb")) if path and path.is_file() else None)
-    return items, {}
+class _Images:
+    """The disc images in the folders that are searched; each is opened once."""
+
+    def __init__(self):
+        self._discs, self.unread = {}, []
+
+    def in_folder(self, folder, listings):
+        if folder not in self._discs:
+            from fmvrun.images import Disc, is_track  # other input forms do without pycdlib
+            discs = self._discs[folder] = []
+            names = [name for names in _names(folder, listings).values() for name in names if name[0] != "."]
+            for path in sorted(folder / name for name in names if name.lower().endswith((".iso", ".cue"))):
+                try:
+                    discs.append(Disc(path))
+                except OSError as e:
+                    self.unread.append(str(e))
+            used = {source for disc in discs for source in disc.sources}
+            for path in sorted(folder / name for name in names if name.lower().endswith(".bin")):
+                if path not in used and not resolve(folder, f"{path.stem}.cue", listings) and is_track(path):
+                    self.unread.append(f"{path.name}: its .cue file is missing")
+        return self._discs[folder]
+
+    def close(self):
+        for disc in (d for discs in self._discs.values() for d in discs):
+            disc.close()
+
+
+def _folders(folder, listings):
+    return [folder / name for names in _names(folder, listings).values() for name in names
+            if not name.startswith(".") and (folder / name).is_dir()]
+
+
+def _in_folder(folder, path, listings):
+    found = resolve(folder, path, listings)
+    return _Item(found.stat().st_size, lambda: found.open("rb")) if found and found.is_file() else None
+
+
+def _in_image(disc, path):
+    size = disc.size(path)
+    return None if size is None else _Item(size, lambda: disc.open(path))
+
+
+def _locate_discs(form, root, listings, images):
+    chosen, discs, sizes = {}, {}, {}
+    for label in {check.disc: None for check in form.identify}:
+        checks = [check for check in form.identify if check.disc == label]
+        places = [(root, None)]
+        if label is not None:
+            places = [(disc.path, disc) for disc in images.in_folder(root, listings) if disc.label == label]
+            places += [(folder, None) for folder in (root, *_folders(root, listings))]
+        best = (0, 0)
+        for path, disc in places:
+            items = [_in_image(disc, c.path) if disc else _in_folder(path, c.path, listings) for c in checks]
+            score = (sum(bool(i) and i.size == c.size for c, i in zip(checks, items)), sum(map(bool, items)))
+            if score > best:
+                best = score
+                chosen |= {id(check): item for check, item in zip(checks, items)}
+                if label is not None:
+                    discs[label] = path
+                    sizes[label] = {str(p): p.stat().st_size for p in (disc.sources if disc else ())}
+    return ([chosen.get(id(check)) for check in form.identify], discs,
+            {path: size for found in sizes.values() for path, size in found.items()})
+
+
+def _locate(form, root, listings, images):
+    """The input's items, in the order of form.identify (None: not there), its discs and the sizes of their images."""
+    if form.form == "images":
+        return _locate_discs(form, root, listings, images)
+    return [_in_folder(root, check.path, listings) for check in form.identify], {}, {}
+
+
+def _shown(check):
+    return f"{check.disc}: {check.path}" if check.disc else check.path
 
 
 def _differences(pairs):
     """(path, reason) of every file that is missing or has another size."""
-    return [(c.path, "size" if i else "missing") for c, i in pairs if not i or i.size != c.size]
+    return [(_shown(c), "size" if i else "missing") for c, i in pairs if not i or i.size != c.size]
 
 
 def _hash_differs(check, item, progress):
     if check.sha256 is None:
         return False
     if progress:
-        progress(f"Checking {check.path}")
+        progress(f"Checking {_shown(check)}")
     with item.open() as f:
         return hashlib.file_digest(f, hashlib.sha256).hexdigest() != check.sha256
 
 
 def find_input(game: Game, game_dir: Path, hashes: bool = True,
                progress: Callable[[str], None] | None = None) -> Found:
+    images = _Images()
+    try:
+        return _find_input(game, game_dir, hashes, progress, images)
+    finally:
+        images.close()
+
+
+def _find_input(game, game_dir, hashes, progress, images):
     listings = {}
 
     def levels():
         yield game_dir
-        folders = [game_dir / name for names in _names(game_dir, listings).values() for name in names
-                   if not name.startswith(".") and (game_dir / name).is_dir()]
+        folders = _folders(game_dir, listings)
         if len(folders) == 1:
             yield folders[0]
 
     failures = []
     for root in levels():
         for form in game.inputs:
-            items, discs = _locate(form, root, listings)
+            items, discs, sizes = _locate(form, root, listings, images)
             pairs = list(zip(form.identify, items))
             wrong = _differences(pairs)
             matched = len(pairs) - len(wrong)
             if not wrong and hashes:
-                wrong = next(([(c.path, "hash")] for c, i in pairs if _hash_differs(c, i, progress)), [])
+                wrong = next(([(_shown(c), "hash")] for c, i in pairs if _hash_differs(c, i, progress)), [])
             if not wrong:
-                return Found(form, root, discs)
+                return Found(form, root, discs, sizes)
             present = sum(i is not None for i in items)
             if present:
                 failures.append(((matched, present), wrong[0]))
     if not failures:
-        raise NoGameFound(game_dir)
-    raise WrongEdition(game, *max(failures, key=lambda f: f[0])[1])
+        raise NoGameFound(game_dir, images.unread)
+    raise WrongEdition(game, *max(failures, key=lambda f: f[0])[1], images.unread)
 
 
 def unchanged(found: Found) -> bool:
-    """Whether an input found earlier is still there, by names and sizes only."""
-    if found.form.form == "images":
-        # shortcut: sizes are not compared, so a replaced image goes unnoticed; record them if that matters
-        return bool(found.discs) and all(path.exists() for path in found.discs.values())
-    items, _ = _locate(found.form, found.root, {})
-    return not _differences(zip(found.form.identify, items))
+    """Whether an input found earlier is still there, by names and sizes only. Images are not opened."""
+    if any(not os.path.isfile(path) or os.path.getsize(path) != size for path, size in found.image_sizes.items()):
+        return False
+    listings, pairs = {}, []
+    for check in found.form.identify:
+        in_disc = found.form.form == "images" and check.disc is not None
+        root = found.discs[check.disc] if in_disc else found.root
+        if str(root) not in found.image_sizes:
+            pairs.append((check, _in_folder(root, check.path, listings)))
+    return not _differences(pairs)
 
 
 _REASONS = {
@@ -244,12 +345,13 @@ _REASONS = {
 
 
 def message_for(err: Exception, game: Game) -> str:
+    unread = "\n\nImages that could not be read:\n" + "\n".join(err.unread) if getattr(err, "unread", ()) else ""
     if isinstance(err, NoGameFound):
         labels = "; ".join(form.label for form in game.inputs)
         return (f"No files of {game.name} were found in:\n{err.game_dir}\n\n"
-                f"Put your own copy of the game there.\nEdition that works: {game.edition}\nAccepted: {labels}")
+                f"Put your own copy of the game there.\nEdition that works: {game.edition}\nAccepted: {labels}{unread}")
     if isinstance(err, WrongEdition):
         return (f"This is not the copy of {game.name} that this package works with.\n\n"
                 f"Edition that works: {game.edition}\n"
-                f"First file that differs: {err.path} ({_REASONS[err.reason]})")
+                f"First file that differs: {err.path} ({_REASONS[err.reason]}){unread}")
     return str(err)

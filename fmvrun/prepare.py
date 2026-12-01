@@ -7,12 +7,11 @@ import stat
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-from fmvrun.game import Found, Game, check_path, find_input, resolve, unchanged
+from fmvrun.game import Found, Game, check_path, find_input, matches, resolve, speller, unchanged
 from fmvrun.paths import state_dir
 
 PLACEHOLDER = "put your game here.txt"
@@ -109,37 +108,30 @@ def _link_or_copy(src, dst):
     _copy(src, dst)
 
 
-def _matches(rel, patterns):
-    """Whether a pattern names rel or a folder that holds it. As in fnmatch, * also matches a /."""
-    path = PurePosixPath(rel.lower())
-    return any(fnmatchcase(str(p), pattern.lower()) for p in (path, *path.parents[:-1]) for pattern in patterns)
-
-
-def link_tree(src: Path, dst: Path, copy: Iterable[str] = (), names: Mapping[str, str] = {}) -> None:
+def link_tree(src: Path, dst: Path, copy: Iterable[str] = (), names: Mapping[str, str] = {},
+              skip: Iterable[str] = ()) -> None:
     """Mirror src into dst with a link per file. What dst already has stays.
 
-    copy: patterns relative to dst, in any case; what they match is copied.
+    copy, skip: patterns relative to dst, in any case; what they match is copied or left out.
     names: lower-case path -> spelling in dst. Other names keep theirs.
     """
-    src, copy = src.absolute(), list(copy)
-    spelling = dict(names)
-    for path in names.values():  # the first path that names a folder spells it
-        for parent in PurePosixPath(path).parents:
-            spelling.setdefault(str(parent).lower(), str(parent))
+    src, copy, skip, spell = src.absolute(), list(copy), list(skip), speller(names)
 
     def mirror(folder, prefix, above):
         (dst / prefix).mkdir(parents=True, exist_ok=True)
-        entries = [(prefix + PurePosixPath(spelling.get((prefix + name).lower(), name)).name, folder / name)
+        entries = [(spell(prefix + name), folder / name)
                    for name in os.listdir(folder) if not name.startswith(".") and name.lower() != PLACEHOLDER]
         # the order of game.resolve, so that of several spellings the verified one comes first
         for rel, item in sorted(entries, key=lambda e: (PurePosixPath(e[0]).name != e[1].name, e[1].name)):
             target = dst / rel
+            if matches(rel, skip):
+                continue
             if item.is_dir():
                 real = Path(os.path.realpath(item))
                 if real not in above and (target.is_dir() or not os.path.lexists(target)):
                     mirror(item, rel + "/", above | {real})
             elif item.is_file() and not os.path.lexists(target):
-                (_copy if _matches(rel, copy) else _link_or_copy)(item, target)
+                (_copy if matches(rel, copy) else _link_or_copy)(item, target)
 
     # a folder link to a parent of src or dst would never end either
     ends = [Path(os.path.realpath(p)) for p in (src, dst)]
@@ -175,6 +167,40 @@ def run_patch(script: Path, folder: Path, files: dict[str, str]) -> None:
 STEPS: dict[str, Callable[[dict, Found, Path, Path, Callable[[str], None]], None]] = {}
 
 
+def _from_disc(step, found, work, res, progress):
+    label, path, target = step["from_disc"], step["path"], inside(work, step["to"])
+    disc = found.discs.get(label)
+    if disc is None:
+        raise CannotPrepare(work, f"There is no disc {label}.")
+    prefix = f"{path}/" if path else ""
+    names = {check.path[len(prefix):].lower(): check.path[len(prefix):] for check in found.form.identify
+             if check.disc == label and check.path.lower().startswith(prefix.lower())}
+    skip = step.get("skip", [])
+    if disc.is_dir():
+        source = resolve(disc, path) if path else disc
+        if source and source.is_dir():
+            link_tree(source, target, (), names, skip)  # _fill_and_swap makes what is writable real
+        elif source:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _remove(target)
+            _link_or_copy(source.absolute(), target)
+        else:
+            raise CannotPrepare(work, f"{path} is not on the disc {label}.")
+        return
+    from fmvrun.images import Disc  # other input forms do without pycdlib
+    with closing(Disc(disc)) as image:
+        if image.size(path) is not None:
+            progress(f"Copying {path}")
+            image.copy(path, target)
+        elif any(name.lower().startswith(prefix.lower()) for name, _ in image.files()):
+            image.extract_all(target, skip, progress, names, path)
+        else:
+            raise CannotPrepare(work, f"{path} is not on the disc {label}.")
+
+
+STEPS["from_disc"] = _from_disc
+
+
 def _run_step(step, found, work, res, progress):
     handler = next((STEPS[key] for key in step if key in STEPS), None)
     if handler is None:
@@ -190,7 +216,7 @@ def _writable(root, patterns) -> Iterator[str]:
     for folder, _, names in os.walk(root, onerror=fail):
         for name in names:
             rel = (Path(folder) / name).relative_to(root).as_posix()
-            if _matches(rel, patterns):
+            if matches(rel, patterns):
                 yield rel
 
 
@@ -274,7 +300,8 @@ def _recorded(game, state):
     try:
         data = json.loads((state / "prepared.json").read_text(encoding="utf-8"))
         form = next(f for f in game.inputs if [f.form, f.label] == data["input"])
-        found = Found(form, Path(data["source"]), {label: Path(path) for label, path in data["discs"].items()})
+        found = Found(form, Path(data["source"]), {label: Path(path) for label, path in data["discs"].items()},
+                      data["image_sizes"])
         if (data["manifest_version"] == game.manifest_version and unchanged(found)
                 and (not _needs_copy(game, form) or (state / "work").is_dir())):
             return found
@@ -288,7 +315,8 @@ def _record(game, found, state):
     part.write_text(json.dumps({
         "manifest_version": game.manifest_version, "source": str(found.root),
         "input": [found.form.form, found.form.label],
-        "discs": {label: str(path) for label, path in found.discs.items()}}), encoding="utf-8")
+        "discs": {label: str(path) for label, path in found.discs.items()},
+        "image_sizes": found.image_sizes}), encoding="utf-8")
     part.replace(state / "prepared.json")
 
 

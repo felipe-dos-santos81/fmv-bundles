@@ -34,7 +34,29 @@ One file per game, read by `fmvrun/game.py`. Every field is required unless mark
 | `path` | File, compared without case. The working copy uses this spelling |
 | `size` | Size in bytes |
 | `sha256` | Optional. Lower-case hash. Without it (or `null`) only name and size are checked |
-| `disc` | Optional. Volume label of the disc that holds the file (`images` forms) |
+| `disc` | Optional. Volume label of the disc that holds the file (`images` forms). Without it the file lies beside the images |
+
+## Discs (`images` forms)
+
+A disc is recognized by its volume label and its listed files, never by the name of the image. It may be:
+
+- An `.iso`, or a `.cue` with its `.bin` (`MODE1/2048`, `MODE1/2352` or `MODE2/2352`; the first data track is used).
+- A folder that holds the files listed for that label: the game folder itself or a folder directly in it.
+
+Names are the ISO 9660 ones, without `;1`.
+
+## Assemble steps
+
+`{"from_disc": "<volume label>", "path": "<file or folder>", "to": "<path>", "skip": ["<pattern>"]}` puts a disc, or a file or folder of it, into the working copy.
+
+| Field | Meaning |
+|---|---|
+| `from_disc` | Volume label, as in `identify` |
+| `path` | File or folder on the disc, in any case. `""` for the whole disc |
+| `to` | Where it goes in the working copy: the file itself, or the folder that gets the contents. `.` for the working copy itself |
+| `skip` | Optional. Patterns, as in `writable` but relative to `path`, of what is left out of a folder |
+
+Files get the spelling of `identify`, else the disc's. A folder adds to what earlier steps wrote and replaces nothing; a single file replaces. From an image the files are copied; from a disc given as a folder they are linked, and copied if `writable` names them.
 
 ## Patch
 

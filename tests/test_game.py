@@ -329,10 +329,9 @@ def test_error_comes_from_a_form_with_files_present(game, folder):
     assert (e.value.path, e.value.reason) == ("setup.exe", "size")
 
 
-def test_images_form_never_matches_yet(game, folder):
+def test_finds_a_disc_given_as_a_folder(game, folder):
     put(folder / "A.DAT", b"1")
-    with pytest.raises(NoGameFound):
-        find_input(game, folder)
+    assert find_input(game, folder) == Found(game.inputs[2], folder, {"DEMO1": folder})
 
 
 def test_hashes_off_checks_names_and_sizes_only(game, folder, monkeypatch):

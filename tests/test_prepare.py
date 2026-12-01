@@ -51,7 +51,8 @@ def test_patch_applied_and_source_untouched(env):
 def test_marker_contents(env):
     run(env)
     assert json.loads((env.state / "prepared.json").read_text()) == {
-        "manifest_version": 1, "source": str(env.game_dir), "input": ["folder", "installed folder"], "discs": {}}
+        "manifest_version": 1, "source": str(env.game_dir), "input": ["folder", "installed folder"],
+        "discs": {}, "image_sizes": {}}
 
 
 def test_second_launch_does_nothing(env, monkeypatch):
@@ -120,7 +121,9 @@ def test_no_work_means_redo(env):
 
 @pytest.mark.parametrize("text", [b"", b"\xff", b"{", b"[]", b"null", b"{}", b'{"manifest_version": 1}',
                                   b'{"manifest_version": 1, "source": 1, "input": [], "discs": {}}',
-                                  b'{"manifest_version": 1, "source": "/", "input": ["folder", "x"], "discs": []}'])
+                                  b'{"manifest_version": 1, "source": "/", "input": ["folder", "x"], "discs": []}',
+                                  b'{"manifest_version": 1, "source": "/", "input": ["folder", "installed folder"], '
+                                  b'"discs": {}, "image_sizes": []}'])
 def test_malformed_marker_means_redo(env, text):
     put(run(env).work / "SAVE.SAV", b"mine")
     put(env.state / "prepared.json", text)
@@ -144,7 +147,7 @@ def test_recorded_discs_are_not_opened_again(env, monkeypatch):
     put(env.state / "work" / "x", b"")
     put(env.state / "prepared.json", json.dumps(
         {"manifest_version": 1, "source": str(env.game_dir), "input": ["images", "disc image"],
-         "discs": {"DEMO1": str(disc)}}).encode())
+         "discs": {"DEMO1": str(disc)}, "image_sizes": {str(disc): 4}}).encode())
     monkeypatch.setattr(prepare_module, "find_input", lambda *a, **k: pytest.fail("opened again"))
     assert run(env, game).discs == {"DEMO1": disc}
     disc.unlink()
