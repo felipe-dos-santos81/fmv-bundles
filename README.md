@@ -68,7 +68,7 @@ Each game keeps them in one folder, named `<Game name> (fmv-bundles)`:
 | Linux | `~/.local/share/` (`$XDG_DATA_HOME` if it is an absolute path) |
 | Windows | `%LOCALAPPDATA%\` |
 
-The `saves` folder, `scummvm.ini` (or `dosbox.conf`) and the log of the last launch are in it. Deleting the folder resets the game and deletes the saves. The game's README has the details.
+The `saves` folder, `scummvm.ini` (or `dosbox.conf`) and the log of the last launch are in it. Close the game before you edit `scummvm.ini`. Do not edit `dosbox.conf`: it is written again at every launch. Deleting the folder resets the game and deletes the saves. The game's README has the details.
 
 ## Status
 
@@ -97,7 +97,7 @@ pip install -e '.[dev]'
 pytest -q
 ```
 
-`tools/build_package.py` puts one package together from the frozen launcher, the runtimes pinned in `runtimes.json` (each with its SHA-256), and `games/<id>`. A macOS package can only be built on macOS. `docs/game-json.md` describes `games/<id>/game.json`. `docs/owner-checks.md` lists what to check on a real machine.
+`tools/build_package.py` puts one package together from the frozen launcher, the engines and tools pinned in `runtimes.json` (each with its SHA-256), and `games/<id>`. A macOS package can only be built on macOS. `docs/game-json.md` describes `games/<id>/game.json`. `docs/owner-checks.md` lists what to check on a real machine.
 
 ## Licence
 

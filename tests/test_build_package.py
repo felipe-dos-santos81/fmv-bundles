@@ -52,7 +52,8 @@ class Builder:
     def runtime(self, name):
         """Holds the program for every system."""
         folder = self.tmp / "runtimes" / name
-        for program in (f"Contents/MacOS/{name}", name, f"{name}.exe", f"bin/{name}"):
+        programs = [f"Contents/MacOS/{name}", name, f"{name}.exe", f"bin/{name}"]
+        for program in programs + ["bin/wineserver"] * (name == "wine"):
             put(folder / program, b"program").chmod(0o755)
         put(folder / f"{name}.dll", name.encode())
         (folder / f"{name}-link").symlink_to(f"Contents/MacOS/{name}")
@@ -245,6 +246,8 @@ def test_needed_runtimes(builder, wine, system, family, changes, names):
     ("windows", "dosbox", "runtimes/dosbox/dosbox.exe"),
     ("macos", "wine", "runtimes/wine/bin/wine"),
     ("linux", "wine", "runtimes/wine/bin/wine"),
+    ("macos", "wine", "runtimes/wine/bin/wineserver"),
+    ("linux", "wine", "runtimes/wine/bin/wineserver"),
     ("linux", "dosbox", "runtimes/innoextract/innoextract"),
     ("windows", "dosbox", "runtimes/innoextract/innoextract.exe"),
     ("macos", "dosbox", "runtimes/innoextract/innoextract"),
@@ -293,6 +296,8 @@ def test_a_wine_game_on_windows(builder, wine):
         "dinput.dll": "D/dinput.dll", "wsjrplay.dll": "D/wsjrplay.dll", "cncddraw.dll": "D/ddraw.dll"}})
     builder.game(game)
     put(builder.games / "demo" / "fixes" / "own.reg", b"")
+    put(builder.games / "demo" / "fixes" / "More.REG", b"")
+    (builder.families / "wine" / "player.reg").unlink()  # not needed there
     package = builder.build("windows", game, ["cncddraw"], shims=builder.shims)
     res = package / "res"
     assert {p.name for p in (res / "shims").glob("*.dll")} == {"dinput.dll", "wsjrplay.dll", "cncddraw.dll"}
@@ -342,6 +347,39 @@ def test_wine_needs_the_texts_of_its_libraries(builder, wine, system):
         builder.build(system, wine, ["wine"])
 
 
+@pytest.mark.parametrize("system, recipe", [
+    ("macos", "https://github.com/Gcenx/macports-wine/tree/"), ("linux", "https://github.com/Kron4ek/Wine-Builds/")])
+def test_sources_of_wine(builder, wine, system, recipe):
+    sources = (builder.build(system, wine, ["wine"]) / "licenses" / "SOURCES.txt").read_text(encoding="utf-8")
+    assert "https://dl.winehq.org/wine/source/11.x/wine-11.16.tar.xz" in sources
+    assert "https://github.com/wine-staging/wine-staging/archive/refs/tags/v11.16.tar.gz" in sources
+    assert recipe in sources and f"wine-{system}.txt" in sources
+    assert ("mono" in sources) == (system == "macos")
+
+
+def test_every_library_of_wine_has_a_notice(builder, wine):
+    put(builder.licenses / "wine-linux.txt", b"lib/libz.1.dylib | zlib\n")
+    lib = builder.runtimes["wine"] / "lib"
+    put(lib / "libz.1.dylib", b"")
+    (lib / "libz.dylib").symlink_to("libz.1.dylib")
+    put(lib / "wine" / "x86_64-unix" / "ntdll.so", b"")
+    builder.build("linux", wine, ["wine"])
+    for name in ("libnew.so.1.2", "libnew.dylib"):
+        put(lib / "more" / name, b"")
+        with pytest.raises(SystemExit, match=f"wine-linux.txt.*lib/more/{name}"):
+            builder.build("linux", wine, ["wine"])
+        (lib / "more" / name).unlink()
+
+
+@pytest.mark.parametrize("system", ["macos", "linux"])
+def test_the_notices_that_wine_files_name_are_there(system):
+    text = (ROOT / "licenses" / f"wine-{system}.txt").read_text(encoding="utf-8")
+    sections = re.findall(r"^={78}\n(.+)\nSource: .+\n={78}\n\n(?=[^=])", text, re.M)
+    [files] = re.findall(r"^FILES AND THEIR NOTICES.*\n-+\n((?:.+\n)+)", text, re.M)
+    named = [name for line in files.splitlines() for name in line.split(" | ")[1].split("; ")]
+    assert sorted(set(named)) == sorted(sections)
+
+
 def test_no_wine_texts_on_windows(builder, wine):
     assert not [n for n in listing(builder.build("windows", wine) / "licenses") if n.startswith("wine")]
 
@@ -358,6 +396,30 @@ def test_ddraw_base_goes_with_cncddraw(builder, wine):
     res = builder.build("linux", game, ["wine", "cncddraw"]) / "res"
     assert (res / "fixes" / "ddraw.base.ini").read_bytes() == b"[ddraw]\n"
     assert not (builder.build("linux", wine, ["wine"]) / "res" / "fixes" / "ddraw.base.ini").exists()
+
+
+def test_only_the_dll_of_cncddraw(builder, wine):
+    put(builder.runtimes["cncddraw"] / "cnc-ddraw config.exe", b"")
+    put(builder.runtimes["cncddraw"] / "Shaders" / "xbr" / "xbr.glsl", b"")
+    game = replace(wine, family_config=OVERRIDE)
+    assert listing(builder.build("linux", game, ["wine", "cncddraw"]) / "res" / "shims") == {"cncddraw.dll"}
+
+
+@pytest.mark.parametrize("system", ["macos", "linux"])
+def test_no_mono_and_gecko(builder, wine, system):
+    share = builder.runtimes["wine"] / "share" / "wine"
+    for path in ("mono/wine-mono-1/a.dll", "gecko/wine-gecko-1-x86/b.dll", "fonts/arial.ttf"):
+        put(share / path, b"")
+    runtime = resources(builder.build(system, wine, ["wine"]), system) / "runtime"
+    assert listing(runtime / "share" / "wine") == {"fonts", "fonts/arial.ttf"}
+    assert (share / "mono" / "wine-mono-1" / "a.dll").is_file()
+
+
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_a_wine_game_needs_its_folder(builder, wine, system):
+    put(builder.families / "wine" / "player.reg", b"<dir>")
+    with pytest.raises(SystemExit, match="demo.*dir"):
+        builder.build(system, replace(wine, family_config={"reg": ["player.reg"]}), ["wine"])
 
 
 def test_registry_fragments(builder, wine):
@@ -381,6 +443,7 @@ def test_wow64cpu_on_macos(builder, wine):
     with pytest.raises(SystemExit, match="wow64cpu.dll"):
         builder.build("macos", game, ["wine"])
     put(builder.shims / "wow64cpu" / "wow64cpu.dll", b"ours")
+    put(builder.families / "wine" / "wow64cpu" / "cpu.c", b"source")
     builder.commands.clear()
     package = builder.build("macos", game, ["wine"], shims=builder.shims)
     res = resources(package, "macos")
@@ -388,8 +451,9 @@ def test_wow64cpu_on_macos(builder, wine):
     assert (folder / "wow64cpu.dll").read_bytes() == b"ours"
     assert (folder / "wow64cpu.dll.orig").read_bytes() == b"wine's"
     assert (res / "shims" / "wow64cpu.dll").read_bytes() == b"ours"
-    assert (package / "licenses" / "wow64cpu.txt").read_bytes() == b"lgpl"
-    assert "families/wine/wow64cpu" in (package / "licenses" / "SOURCES.txt").read_text(encoding="utf-8")
+    assert listing(package / "licenses" / "wow64cpu") == {"LICENSE", "cpu.c"}
+    sources = (package / "licenses" / "SOURCES.txt").read_text(encoding="utf-8")
+    assert "folder wow64cpu" in sources.split("wow64cpu.dll", 1)[1]
     assert builder.commands[0][1] == listing(builder.out)  # before signing
     assert lib.read_bytes() == b"wine's"
     lib.unlink()
@@ -437,7 +501,15 @@ def test_readme(builder, system, said):
 
 def test_rosetta_is_named_for_wine_games(builder, wine):
     package = builder.build("macos", wine, ["wine"])
-    assert "softwareupdate --install-rosetta" in (package / "README.txt").read_text(encoding="utf-8")
+    text = (package / "README.txt").read_text(encoding="utf-8")
+    assert "softwareupdate --install-rosetta" in text
+    assert "Wine is an Intel program" in text and "Apple Silicon" in text
+
+
+@pytest.mark.parametrize("system, family", [("linux", "wine"), ("macos", "dosbox")])
+def test_rosetta_is_not_named_elsewhere(builder, wine, system, family):
+    package = builder.build(system, replace(wine, family=family), [family])
+    assert "osetta" not in (package / "README.txt").read_text(encoding="utf-8")
 
 
 def test_put_your_game_here(builder):
