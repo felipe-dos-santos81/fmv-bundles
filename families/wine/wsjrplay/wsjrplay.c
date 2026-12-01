@@ -19,6 +19,7 @@
 #include <stdio.h>
 #define PL_MPEG_IMPLEMENTATION
 #include "pl_mpeg.h"
+#include "clip.h"
 
 #ifdef PROBE
 static void log_(const char *f, ...) { va_list a; FILE *o = fopen("C:\\wsjrplay.log", "a"); if (!o) return;
@@ -127,8 +128,8 @@ static void seek(double t)
     start_clock();
     if (!clip) return;
     /* half a frame early: it stops at the first picture at or after the time */
-    if ((f = plm_seek_frame(clip, max(0, t - .5 / FPS), TRUE))) show(f); else video_over = TRUE;
-    /* plm_seek_frame leaves the sound out. Do what plm_seek does: go on from the first packet after the picture. */
+    if ((f = clip_seek_frame(clip, max(0, t - .5 / FPS)))) show(f); else video_over = TRUE;
+    /* clip_seek_frame leaves the sound out. Do what plm_seek does: go on from the first packet after the picture. */
     if (clip->audio_decoder) plm_audio_rewind(clip->audio_decoder); else audio_over = TRUE;
     if (clip->audio_decoder) for (plm_packet_t *p; (p = plm_demux_decode(clip->demux));) {
         double at = p->pts - plm_demux_get_start_time(clip->demux, clip->video_packet_type);
@@ -240,7 +241,7 @@ static plm_t *open_clip(LPCWSTR name)
     if (f == INVALID_HANDLE_VALUE) { log_("no file %ls", name); return NULL; }
     size = GetFileSize(f, NULL);
     if ((data = malloc(size))) {
-        if (ReadFile(f, data, size, &got, NULL) && got == size && (p = plm_create_with_memory(data, size, TRUE))) data = NULL;
+        if (ReadFile(f, data, size, &got, NULL) && got == size && (p = clip_open(data, size))) data = NULL;
         free(data);
     }
     CloseHandle(f);

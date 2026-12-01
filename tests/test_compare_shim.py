@@ -26,8 +26,9 @@ def dll(**fields):
     struct.pack_into("<8sIIII", data, SECTIONS + 40, b".edata", 0x200, 0x2000, 0x200, EDATA)
     data[TEXT:TEXT + 4] = b"\x55\x89\xe5\xc3"
     struct.pack_into("<II", data, EDATA, 0, 3333)
-    offsets = {"timestamp": PE + 8, "checksum": OPTIONAL + 64, "image_base": OPTIONAL + 28, "code": TEXT,
-               "export_timestamp": EDATA + 4, "export_flags": EDATA, "export_name": EDATA + 12}
+    offsets = {"timestamp": PE + 8, "checksum": OPTIONAL + 64, "image_base": OPTIONAL + 28, "subsystem": OPTIONAL + 68,
+               "code": TEXT, "export_flags": EDATA, "export_timestamp": EDATA + 4, "export_version": EDATA + 8,
+               "export_name": EDATA + 12}
     for name, value in fields.items():
         struct.pack_into("<I", data, offsets[name], value)
     return bytes(data)
@@ -51,7 +52,8 @@ def test_timestamps_and_checksum_may_differ(compare):
     assert compare(dll(), dll(timestamp=9, checksum=9, export_timestamp=9)).returncode == 0
 
 
-@pytest.mark.parametrize("field, where", [("code", ".text"), ("image_base", "headers"), ("export_flags", ".edata"),
+@pytest.mark.parametrize("field, where", [("code", ".text"), ("image_base", "headers"), ("subsystem", "headers"),
+                                          ("export_flags", ".edata"), ("export_version", ".edata"),
                                           ("export_name", ".edata")])
 def test_any_other_difference_fails_and_is_named(compare, field, where):
     result = compare(dll(), dll(**{field: 0x12345678}))
