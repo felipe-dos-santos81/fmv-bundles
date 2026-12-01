@@ -1,0 +1,271 @@
+import hashlib
+import json
+import os
+import runpy
+import shutil
+import stat
+import sys
+import tempfile
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
+
+from fmvrun.game import Found, Game, check_path, find_input, resolve, unchanged
+from fmvrun.paths import state_dir
+
+PLACEHOLDER = "put your game here.txt"
+
+
+@dataclass(frozen=True)
+class Prepared:
+    game: Game
+    state: Path
+    work: Path
+    source: Path
+    discs: dict[str, Path]
+
+
+class CannotPrepare(Exception):
+    def __init__(self, path, reason):
+        super().__init__(f"The game could not be prepared in:\n{path}\n\n{reason}")
+        self.path, self.reason = path, reason
+
+
+class PatchFailed(Exception):
+    def __init__(self, script, reason):
+        super().__init__(f"The fix {script.name} could not be applied.\n\n{reason}")
+        self.script, self.reason = script, reason
+
+
+@contextmanager
+def _writing(state):
+    try:
+        yield
+    except OSError as e:
+        raise CannotPrepare(state, e) from e
+
+
+def inside(work: Path, rel: str) -> Path:
+    """The path that an assemble step or a patch names under work; refuses one that could leave it."""
+    if rel == ".":
+        return work
+    try:
+        check_path(rel, "game.json")
+    except ValueError as e:
+        raise CannotPrepare(work, e) from e
+    return work / rel
+
+
+def _remove(path):
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _copy(src, dst):
+    _remove(dst)  # it may be a link
+    shutil.copyfile(src, dst)
+    dst.chmod(src.stat().st_mode & 0o777 | stat.S_IRUSR | stat.S_IWUSR)
+
+
+def _link_or_copy(src, dst):
+    try:
+        os.symlink(src, dst)
+        return
+    except OSError:
+        pass
+    if os.access(src, os.W_OK):  # Windows cannot delete a hard link to a read-only file
+        try:
+            os.link(os.path.realpath(src), dst)
+            return
+        except OSError:
+            pass
+    _copy(src, dst)
+
+
+def _matches(rel, patterns):
+    """Whether a pattern names rel or a folder that holds it. As in fnmatch, * also matches a /."""
+    path = PurePosixPath(rel.lower())
+    return any(fnmatchcase(str(p), pattern.lower()) for p in (path, *path.parents[:-1]) for pattern in patterns)
+
+
+def link_tree(src: Path, dst: Path, copy: Iterable[str] = (), names: Mapping[str, str] = {}) -> None:
+    """Mirror src into dst with a link per file. What dst already has stays.
+
+    copy: patterns relative to dst, in any case; what they match is copied.
+    names: lower-case path -> spelling in dst. Other names keep theirs.
+    """
+    src, copy = src.absolute(), list(copy)
+    spelling = dict(names)
+    for path in names.values():
+        for parent in PurePosixPath(path).parents:
+            spelling.setdefault(str(parent).lower(), str(parent))
+
+    def mirror(folder, prefix, above):
+        (dst / prefix).mkdir(parents=True, exist_ok=True)
+        entries = [(spelling.get((prefix + name).lower(), prefix + name), folder / name)
+                   for name in os.listdir(folder) if not name.startswith(".") and name.lower() != PLACEHOLDER]
+        # the order of game.resolve, so that of several spellings the verified one comes first
+        for rel, item in sorted(entries, key=lambda e: (PurePosixPath(e[0]).name != e[1].name, e[1].name)):
+            target = dst / rel
+            if item.is_dir():
+                real = Path(os.path.realpath(item))
+                if real not in above and (target.is_dir() or not os.path.lexists(target)):
+                    mirror(item, rel + "/", above | {real})
+            elif item.is_file() and not os.path.lexists(target):
+                (_copy if _matches(rel, copy) else _link_or_copy)(item, target)
+
+    # a folder link to a parent of src or dst would never end either
+    ends = [Path(os.path.realpath(p)) for p in (src, dst)]
+    mirror(src, "", frozenset(p for end in ends for p in (end, *end.parents)))
+
+
+def run_patch(script: Path, folder: Path, files: dict[str, str]) -> None:
+    """Run a patch script, which reads <file>.orig and writes <file> for each of files (name -> SHA-256)."""
+    for name, sha256 in files.items():
+        file, orig = folder / name, folder / f"{name}.orig"
+        if not file.is_file():
+            raise PatchFailed(script, f"{name} is missing.")
+        _copy(file, orig)
+        with orig.open("rb") as f:
+            if hashlib.file_digest(f, hashlib.sha256).hexdigest() != sha256:
+                raise PatchFailed(script, f"{name} is not the file that it was made for.")
+        _copy(orig, file)
+    argv = sys.argv
+    sys.argv = [str(script), str(folder)]
+    try:
+        runpy.run_path(str(script), run_name="__main__")
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            raise PatchFailed(script, e.code if isinstance(e.code, str) else f"Exit code {e.code}") from e
+    except Exception as e:
+        raise PatchFailed(script, f"{type(e).__name__}: {e}") from e
+    finally:
+        sys.argv = argv
+
+
+# verb -> handler(step, found, work, res, progress). It may write only under work, through inside(),
+# and must remove a file before it writes it, because the file can be a link to the player's.
+STEPS: dict[str, Callable[[dict, Found, Path, Path, Callable[[str], None]], None]] = {}
+
+
+def _run_step(step, found, work, res, progress):
+    handler = next((STEPS[key] for key in step if key in STEPS), None)
+    if handler is None:
+        raise CannotPrepare(work, f"Unknown step in game.json: {step}")
+    handler(step, found, work, res, progress)
+
+
+def _writable(root, patterns) -> Iterator[str]:
+    """The files under root that the patterns match, as paths relative to root."""
+    def fail(error):
+        raise error
+
+    for folder, _, names in os.walk(root, onerror=fail):
+        for name in names:
+            rel = (Path(folder) / name).relative_to(root).as_posix()
+            if _matches(rel, patterns):
+                yield rel
+
+
+def _make_real(path):
+    if path.is_symlink() or path.stat().st_nlink > 1:
+        with tempfile.TemporaryDirectory(dir=path.parent) as aside:
+            link = path.rename(Path(aside) / path.name)
+            _copy(link, path)
+
+
+def _keep_writable(old, new, patterns, patched):
+    """Copy the files that the game wrote from the old working copy to the new one, over the player's."""
+    skip = {path.lower() for p in patched for path in (p, f"{p}.orig")}
+    kept = [rel for rel in _writable(old, patterns)
+            if rel.lower() not in skip and not (old / rel).is_symlink()]  # a link is the player's file
+    replaced = {rel.lower() for rel in kept}
+    for rel in list(_writable(new, patterns)):
+        if rel.lower() in replaced:
+            (new / rel).unlink()
+    for rel in kept:
+        folder = new
+        for part in PurePosixPath(rel).parts[:-1]:
+            folder = resolve(folder, part) or folder / part
+        folder.mkdir(parents=True, exist_ok=True)
+        _copy(old / rel, folder / PurePosixPath(rel).name)
+
+
+def _build(game, found, state, res, progress):
+    new, work, old = state / "work.tmp", state / "work", state / "work.old"
+    patched = [(PurePosixPath(p["dir"]) / name).as_posix() for p in game.patches for name in p["files"]]
+    progress("Preparing the game files")
+    new.mkdir()
+    if found.form.form == "folder":
+        link_tree(found.root, new, game.writable, {c.path.lower(): c.path for c in found.form.identify})
+    for step in found.form.assemble:
+        _run_step(step, found, new, res, progress)
+    for patch in game.patches:
+        run_patch(res / "fixes" / patch["script"], inside(new, patch["dir"]), patch["files"])
+    for rel in list(_writable(new, game.writable)):
+        _make_real(new / rel)
+    if work.is_dir():
+        _keep_writable(work, new, game.writable, patched)
+    # From here on work.tmp has the saves too. A kill before the last rename leaves work or work.old (_recover).
+    (state / "prepared.json").unlink(missing_ok=True)
+    if work.is_dir():
+        work.rename(old)
+    new.rename(work)
+    _remove(old)
+
+
+def _recover(state):
+    """Clean up after a prepare that was killed."""
+    work, old = state / "work", state / "work.old"
+    _remove(state / "work.tmp")
+    if work.exists():
+        _remove(old)
+    elif old.exists():
+        old.rename(work)
+
+
+def _needs_copy(game, form):
+    return bool(game.patches or game.writable or form.assemble or form.form != "folder")
+
+
+def _recorded(game, state):
+    """The input of the last complete prepare, if it still holds."""
+    try:
+        data = json.loads((state / "prepared.json").read_text(encoding="utf-8"))
+        form = next(f for f in game.inputs if [f.form, f.label] == data["input"])
+        found = Found(form, Path(data["source"]), {label: Path(path) for label, path in data["discs"].items()})
+        if (data["manifest_version"] == game.manifest_version and unchanged(found)
+                and (not _needs_copy(game, form) or (state / "work").is_dir())):
+            return found
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        pass
+    return None
+
+
+def _record(game, found, state):
+    part = state / "prepared.json.tmp"
+    part.write_text(json.dumps({
+        "manifest_version": game.manifest_version, "source": str(found.root),
+        "input": [found.form.form, found.form.label],
+        "discs": {label: str(path) for label, path in found.discs.items()}}), encoding="utf-8")
+    part.replace(state / "prepared.json")
+
+
+def prepare(game: Game, game_dir: Path, res: Path, progress: Callable[[str], None]) -> Prepared:
+    state = state_dir(game.state_name)
+    with _writing(state):
+        _recover(state)
+    found = _recorded(game, state)
+    if found is None:
+        found = find_input(game, game_dir.absolute(), progress=progress)
+        with _writing(state):
+            state.mkdir(parents=True, exist_ok=True)
+            if _needs_copy(game, found.form):
+                _build(game, found, state, res, progress)
+            _record(game, found, state)
+    work = state / "work" if _needs_copy(game, found.form) else found.root
+    return Prepared(game, state, work, found.root, found.discs)

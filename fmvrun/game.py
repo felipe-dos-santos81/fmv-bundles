@@ -78,7 +78,7 @@ def _build(cls, data, where):
     return cls(**data)
 
 
-def _check_path(path, where):
+def check_path(path, where):
     # PureWindowsPath also sees drive letters, which would leave the folder on Windows
     if (not isinstance(path, str) or "\\" in path or PureWindowsPath(path).drive
             or any(part in ("", ".", "..") for part in path.split("/"))):
@@ -98,7 +98,7 @@ def _check_known(values, known, where):
 
 def _load_file(data, where):
     check = _build(FileCheck, data, where)
-    _check_path(check.path, where)
+    check_path(check.path, where)
     if check.sha256 is not None:
         _check_sha256(check.sha256, f"{where} {check.path}")
     return check
@@ -116,13 +116,13 @@ def _load_form(data, where):
 def _check_patch(patch, where):
     if not isinstance(patch, dict) or not {"script", "dir", "files"} <= patch.keys():
         raise ValueError(f"{where}: expected an object with script, dir and files")
-    _check_path(patch["script"], where)
+    check_path(patch["script"], where)
     if patch["dir"] != ".":
-        _check_path(patch["dir"], where)
+        check_path(patch["dir"], where)
     if not isinstance(patch["files"], dict):
         raise ValueError(f"{where}: files is not an object")
     for name, sha256 in patch["files"].items():
-        _check_path(name, where)
+        check_path(name, where)
         _check_sha256(sha256, f"{where} {name}")
 
 
@@ -131,9 +131,9 @@ def load_game(path: Path) -> Game:
         game = _build(Game, json.loads(path.read_text(encoding="utf-8")), "game")
         _check_known([game.family], FAMILIES, "family")
         _check_known(game.systems, SYSTEMS, "systems")
-        _check_path(game.state_name, "state_name")
+        check_path(game.state_name, "state_name")
         for pattern in game.writable:
-            _check_path(pattern, "writable")
+            check_path(pattern, "writable")
         for i, patch in enumerate(game.patches):
             _check_patch(patch, f"patches {i}")
         game.inputs[:] = [_load_form(f, f"inputs {i}") for i, f in enumerate(game.inputs)]
@@ -225,6 +225,15 @@ def find_input(game: Game, game_dir: Path, hashes: bool = True,
     if not failures:
         raise NoGameFound(game_dir)
     raise WrongEdition(game, *max(failures, key=lambda f: f[0])[1])
+
+
+def unchanged(found: Found) -> bool:
+    """Whether an input found earlier is still there, by names and sizes only."""
+    if found.form.form == "images":
+        # shortcut: sizes are not compared, so a replaced image goes unnoticed; record them if that matters
+        return bool(found.discs) and all(path.exists() for path in found.discs.values())
+    items, _ = _locate(found.form, found.root, {})
+    return not _differences(zip(found.form.identify, items))
 
 
 _REASONS = {

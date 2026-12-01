@@ -15,7 +15,7 @@ One file per game, read by `fmvrun/game.py`. Every field is required unless mark
 | `manifest_version` | Number. Raise it when the working copy must be rebuilt |
 | `inputs` | Input forms the player may supply, tried in order |
 | `patches` | Patches applied to the working copy |
-| `writable` | Paths or patterns (`c/RIPPER/*.SAV`), relative to the working copy, that the game writes. They are copied, never linked |
+| `writable` | Paths or patterns (`c/RIPPER/*.SAV`), relative to the working copy, that the game writes. Compared without case; `*` also matches `/`; a folder covers everything in it. They are copied, never linked, and kept when the working copy is rebuilt (patched files are not) |
 | `family_config` | Settings for the family's launcher |
 
 ## Input form
