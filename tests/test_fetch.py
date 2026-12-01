@@ -1,3 +1,4 @@
+import http.client
 import io
 import json
 import os
@@ -6,6 +7,8 @@ import runpy
 import subprocess
 import sys
 import tarfile
+import time
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -14,7 +17,8 @@ from conftest import put, sha
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tools" / "fetch_runtime.py"
-fetch = runpy.run_path(str(TOOL))["fetch"]
+TOOLS = runpy.run_path(str(TOOL))
+fetch = TOOLS["fetch"]
 
 
 def entry(archive, unpack, root=".", sha256=None):
@@ -56,6 +60,67 @@ def test_other_hash_is_refused_before_unpacking(tmp_path, out):
     with pytest.raises(SystemExit, match=sha(b"not even an archive")):
         fetch(entry(archive, "tar", sha256=sha(b"else")), out / "runtime")
     assert os.listdir(out) == []
+
+
+@pytest.fixture(autouse=True)
+def pauses(monkeypatch):
+    """The pauses between the tries of a download, which take no time here."""
+    pauses = []
+    monkeypatch.setattr(time, "sleep", pauses.append)
+    return pauses
+
+
+GOOD = b"the archive"
+
+
+class Broken(io.BytesIO):
+    """Ends in the middle."""
+    def read(self, size):
+        data = super().read(4)
+        if not data:
+            raise http.client.IncompleteRead(b"")
+        return data
+
+
+@pytest.fixture
+def download(monkeypatch, tmp_path):
+    """download(answers) downloads GOOD from a server with these answers; returns the file and the answers left."""
+    def run(*answers):
+        answers = list(answers)
+
+        def urlopen(url, timeout):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer if isinstance(answer, io.BytesIO) else io.BytesIO(answer)
+        monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+        TOOLS["download"]("https://example.org/a", sha(GOOD), tmp_path / "a")
+        return (tmp_path / "a").read_bytes(), answers
+    return run
+
+
+def test_download_is_tried_again(download, pauses):
+    assert download(OSError("no route"), Broken(GOOD + b"longer"), TimeoutError(), GOOD, b"unused") == (
+        GOOD, [b"unused"])
+    assert len(pauses) == 3 and 0 < pauses[0] < pauses[1] < pauses[2]
+
+
+def test_fourth_failure_is_the_last(download, pauses):
+    with pytest.raises(OSError, match="4"):
+        download(*(OSError(str(n)) for n in range(1, 6)))
+    assert len(pauses) == 3
+
+
+def test_other_hash_is_tried_once_more(download, pauses):
+    assert download(b"short", GOOD) == (GOOD, [])
+    assert len(pauses) == 1
+
+
+@pytest.mark.parametrize("answers", [[b"x", b"x", GOOD], [b"x", OSError(), b"x", GOOD],
+                                     [OSError(), OSError(), OSError(), b"x", GOOD]])
+def test_other_hash_is_refused(download, pauses, answers):
+    with pytest.raises(SystemExit, match=sha(b"x")):
+        download(*answers)
 
 
 def test_failed_download_leaves_nothing(tmp_path, out):

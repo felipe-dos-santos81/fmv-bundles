@@ -1,11 +1,13 @@
 """Put a runtime of runtimes.json into a new folder: fetch_runtime.py NAME SYSTEM DEST"""
 import hashlib
+import http.client
 import json
 import os
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -13,14 +15,33 @@ from pathlib import Path
 RUNTIMES = Path(__file__).resolve().parents[1] / "runtimes.json"
 
 
-def download(url, sha256, file):
+def _download(url, file):
     digest = hashlib.sha256()
     with urllib.request.urlopen(url, timeout=60) as response, file.open("wb") as out:
         while chunk := response.read(1 << 20):
             digest.update(chunk)
             out.write(chunk)
-    if digest.hexdigest() != sha256:
-        sys.exit(f"{url}: the SHA-256 is {digest.hexdigest()}, not {sha256}")
+    return digest.hexdigest()
+
+
+def download(url, sha256, file):
+    mismatches = 0
+    for pause in (5, 20, 60, None):
+        try:
+            got = _download(url, file)
+        except (OSError, http.client.HTTPException) as e:
+            if pause is None:
+                raise
+            problem = f"{type(e).__name__}: {e}"
+        else:
+            if got == sha256:
+                return
+            problem = f"the SHA-256 is {got}, not {sha256}"
+            mismatches += 1  # a cut connection can look like one
+            if mismatches == 2 or pause is None:
+                sys.exit(f"{url}: {problem}")
+        print(f"{url}: {problem}; trying again in {pause} seconds", file=sys.stderr)
+        time.sleep(pause)
 
 
 def unpack_tar(archive, folder, root):
