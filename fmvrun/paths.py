@@ -12,7 +12,7 @@ def state_dir(state_name):
     if s == "macos":
         return Path.home() / "Library" / "Application Support" / state_name
     if s == "windows":
-        return Path(os.environ["LOCALAPPDATA"]) / state_name
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / state_name
     base = os.environ.get("XDG_DATA_HOME", "")
     if not os.path.isabs(base):  # to be ignored, says the XDG specification
         base = Path.home() / ".local" / "share"
