@@ -364,11 +364,19 @@ def test_every_library_of_wine_has_a_notice(builder, wine):
     (lib / "libz.dylib").symlink_to("libz.1.dylib")
     put(lib / "wine" / "x86_64-unix" / "ntdll.so", b"")
     builder.build("linux", wine, ["wine"])
-    for name in ("libnew.so.1.2", "libnew.dylib"):
-        put(lib / "more" / name, b"")
-        with pytest.raises(SystemExit, match=f"wine-linux.txt.*lib/more/{name}"):
+    for path in ("lib/more/libnew.so.1.2", "lib/more/libnew.dylib", "bin/libnew.dylib", "share/new.so",
+                 "lib/wine/x86_64-unix/libnew.so", "lib/wine/x86_64-unix/libnew.so.1",
+                 "lib/wine/x86_64-unix/new.dylib"):
+        library = put(lib.parent / path, b"")
+        with pytest.raises(SystemExit, match=f"wine-linux.txt.*{path}$"):
             builder.build("linux", wine, ["wine"])
-        (lib / "more" / name).unlink()
+        library.unlink()
+
+
+@pytest.mark.parametrize("system", ["macos", "linux"])
+def test_the_texts_of_wine_are_for_the_pinned_archive(system):
+    pinned = json.loads((ROOT / "runtimes.json").read_text(encoding="utf-8"))["wine"][system]["sha256"]
+    assert pinned in (ROOT / "licenses" / f"wine-{system}.txt").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("system", ["macos", "linux"])

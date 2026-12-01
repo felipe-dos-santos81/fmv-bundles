@@ -18,21 +18,21 @@ FILES AND THEIR NOTICES (file | sections below)
 lib/libMacportsLegacySupport.dylib | MacPorts Legacy Support 1.4.0
 lib/libMacportsLegacySystem.B.dylib | MacPorts Legacy Support 1.4.0
 lib/libMoltenVK.dylib | MoltenVK 1.4.0; SPIRV-Cross (in MoltenVK); SPIRV-Tools (in MoltenVK); SPIRV-Headers (in MoltenVK); Vulkan-Headers (in MoltenVK); cereal (in MoltenVK)
-lib/libSDL2-2.0.0.dylib | SDL 2.32.8; HIDAPI (in SDL); yuv2rgb (in SDL)
+lib/libSDL2-2.0.0.dylib | SDL 2.32.8; HIDAPI (in SDL); libm (in SDL); yuv2rgb (in SDL)
 lib/libbrotlicommon.1.1.0.dylib | Brotli 1.1.0
 lib/libbrotlidec.1.1.0.dylib | Brotli 1.1.0
 lib/libbrotlienc.1.1.0.dylib | Brotli 1.1.0
 lib/libbz2.1.0.8.dylib | bzip2 1.0.8
-lib/libcharset.1.dylib | GNU Lesser General Public License, version 2.1
+lib/libcharset.1.dylib | libiconv 1.17; GNU Lesser General Public License, version 2.1
 lib/libexslt.0.dylib | libxslt 1.1.42
 lib/libffi.8.dylib | libffi
 lib/libfreetype.6.dylib | FreeType 2.13.3
-lib/libgmp.10.dylib | GNU Lesser General Public License, version 3; GNU General Public License, version 3
-lib/libgmpxx.4.dylib | GNU Lesser General Public License, version 3; GNU General Public License, version 3
+lib/libgmp.10.dylib | GMP 6.3.0; GNU Lesser General Public License, version 3; GNU General Public License, version 3
+lib/libgmpxx.4.dylib | GMP 6.3.0; GNU Lesser General Public License, version 3; GNU General Public License, version 3
 lib/libgnutls.30.dylib | GnuTLS 3.8.7; inih (in GnuTLS); GNU Lesser General Public License, version 2.1
 lib/libgnutlsxx.30.dylib | GnuTLS 3.8.7; GNU Lesser General Public License, version 2.1
 lib/libhogweed.6.9.dylib | Nettle 3.10; GNU Lesser General Public License, version 3; GNU General Public License, version 3
-lib/libiconv.2.dylib | GNU Lesser General Public License, version 2.1
+lib/libiconv.2.dylib | libiconv 1.17; utf8mac.h (in libiconv); GNU Lesser General Public License, version 2.1
 lib/libicudata.76.1.dylib | ICU 76.1
 lib/libicui18n.76.1.dylib | ICU 76.1
 lib/libicuio.76.1.dylib | ICU 76.1
@@ -49,7 +49,7 @@ lib/libp11-kit.0.dylib | p11-kit 0.25.5
 lib/libpcap.1.10.5.dylib | libpcap 1.10.5
 lib/libpng16.16.dylib | libpng 1.6.45
 lib/libtasn1.6.dylib | libtasn1 4.20.0; GNU Lesser General Public License, version 2.1
-lib/libunistring.5.dylib | GNU Lesser General Public License, version 3; GNU General Public License, version 3
+lib/libunistring.5.dylib | libunistring 1.3; GNU Lesser General Public License, version 3; GNU General Public License, version 3
 lib/libvulkan.1.4.350.dylib | Vulkan Loader 1.4.350; cJSON (in the Vulkan Loader)
 lib/libxml2.2.dylib | libxml2 2.13.5
 lib/libxslt.1.dylib | libxslt 1.1.42
@@ -61,8 +61,9 @@ share/wine/fonts/msyh.ttf | Fonts of wine-staging; Apache License, version 2.0
 
 LIBRARIES IN lib/ (name | version | where the version was read | licence | source)
 -----------------------------------------------------------------------------------
-MacPorts (https://www.macports.org/) built most of them. "String" means a text in the file.
-GnuTLS | 3.8.7 | string. MacPorts had it as 3.8.7.1 (port gnutls-devel) | LGPL-2.1+ | https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.7.1.tar.xz
+MacPorts (https://www.macports.org/) built most of them. "String" means a text in the file. MacPorts changes some
+sources: see the next list.
+GnuTLS | 3.8.7 or 3.8.7.1 (unverified which) | string "3.8.7", which both have | LGPL-2.1+ | https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.7.tar.xz or gnutls-3.8.7.1.tar.xz there
 Nettle, Hogweed | 3.10 | nettle_version_major() and _minor() in the file | LGPL-3.0+ or GPL-2.0+: used under LGPL-3.0 | https://ftp.gnu.org/gnu/nettle/nettle-3.10.tar.gz
 GMP | 6.3.0 | string | LGPL-3.0+ or GPL-2.0+: used under LGPL-3.0 | https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz
 libtasn1 | 4.20.0 | string | LGPL-2.1+ | https://ftp.gnu.org/gnu/libtasn1/libtasn1-4.20.0.tar.gz
@@ -71,7 +72,7 @@ libunistring | 1.3 | _libunistring_version in the file | LGPL-3.0+ or GPL-2.0+: 
 GNU libiconv, libcharset | 1.17 | _libiconv_version in the file | LGPL-2.1+ | https://ftp.gnu.org/gnu/libiconv/libiconv-1.17.tar.gz
 gettext (libintl) | 0.22.5 | libintl_version in the file | LGPL-2.1+ | https://ftp.gnu.org/gnu/gettext/gettext-0.22.5.tar.xz
 p11-kit | 0.25.5 | the numbers in p11_kit_check_version() | BSD-3-Clause | https://github.com/p11-glue/p11-kit/releases/tag/0.25.5
-libffi | 3.4.6, 3.4.7 or 3.4.8 (unverified which) | so version 10.4.0, which these three share | MIT | https://github.com/libffi/libffi/releases
+libffi | 3.4.6 or 3.4.8 (unverified which) | so version 10.4.0, which both have; MacPorts never had 3.4.7 | MIT | https://github.com/libffi/libffi/releases
 FreeType | 2.13.3 | the numbers in FT_New_Library() | FTL or GPL-2.0: used under the FTL | https://gitlab.freedesktop.org/freetype/freetype/-/tree/VER-2-13-3
 libpng | 1.6.45 | string | PNG Reference Library License v2 | https://github.com/pnggroup/libpng/tree/v1.6.45
 zlib | 1.3.1 | string | zlib | https://github.com/madler/zlib/tree/v1.3.1
@@ -90,6 +91,21 @@ MoltenVK | 1.4.0 | string | Apache-2.0 | https://github.com/KhronosGroup/MoltenV
 Vulkan Loader | 1.4.350 | file name | Apache-2.0; cJSON MIT | https://github.com/KhronosGroup/Vulkan-Loader/tree/v1.4.350
 libinotify-kqueue | 20240724 (unverified: no string in the file) | the recipe above, devel/libinotify/Portfile | MIT | https://github.com/libinotify-kqueue/libinotify-kqueue/tree/20240724
 MacPorts Legacy Support | 1.4.0 | Mach-O version | permission notice of src/time.c | https://github.com/macports/macports-legacy-support/tree/v1.4.0
+
+MACPORTS' CHANGES TO THE LIBRARIES UNDER THE GPL OR LGPL (library | port, at a commit that has the version | patches)
+---------------------------------------------------------------------------------------------------------------------
+The source of each library is the archive above with the patches of its port, which are in the folder files there. The
+Portfile has the build options. No file names the port's commit. It is taken from the version: where the port had that
+version over several commits, one is given, and the others are named if their patches differ.
+GnuTLS | https://github.com/macports/macports-ports/tree/d5351282f24640f3255a5203c062a32d8d519351/devel/gnutls (gnutls-devel 3.8.7.1; 3.8.7 was at 0150cde4fb924d8fb3472e8329555c0fc0fe6e4f, with the same patches) | patch-lib-system-certs.c.diff, implicit.patch; the Portfile also removes comment lines from lib/accelerated/x86/macosx/*.s
+Nettle, Hogweed | https://github.com/macports/macports-ports/tree/4bea2f14e34937ac3681d8d657290e2d9b1eaf1f/devel/nettle | no-fink.patch
+GMP | https://github.com/macports/macports-ports/tree/c50b7da948a9553dc28e24e1b0753e0ebf89fd75/devel/gmp | none
+libtasn1 | https://github.com/macports/macports-ports/tree/025a231e32e6489c8069a64310beae12e22883cd/devel/libtasn1 | none
+libidn2 | https://github.com/macports/macports-ports/tree/054d09ed1fab1a4830cf60833e3d7dc76381c2c1/mail/libidn2 | none
+libunistring | https://github.com/macports/macports-ports/tree/bf21bffc6b82bea9cf8fb7aca073af9e0935d3d1/textproc/libunistring | 0700-multiarch-libc.patch
+libiconv, libcharset | https://github.com/macports/macports-ports/tree/27f1be17ed90b3f39356f6d07df84fdd7af5a36a/textproc/libiconv | patch-src-Makefile.in-darwin.diff, patch-utf8mac.diff (the file has its encoding UTF-8-MAC). Before 9103af9f7d7950b347687f4dcf510b15983850c1 (2024-03-14, the port's revision stayed 0) version 1.17 had an older form of patch-utf8mac.diff and, at first, patch-c99.diff (4aac31a17a1da3aa5a776d48862980724aacb399)
+gettext (libintl) | https://github.com/macports/macports-ports/tree/2a7eace4afd6b67e06e0bd6a65d5e7ef0e18de1e/devel/gettext | none
+
 
 CODE COMPILED INTO WINE (name | version | licence | where it is)
 ----------------------------------------------------------------
@@ -5746,6 +5762,22 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
+libm (in SDL)
+Source: https://raw.githubusercontent.com/libsdl-org/SDL/release-2.32.8/src/libm/s_atan.c (its notice)
+==============================================================================
+
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunPro, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ */
+
+==============================================================================
 yuv2rgb (in SDL)
 Source: https://raw.githubusercontent.com/libsdl-org/SDL/release-2.32.8/src/video/yuv2rgb/LICENSE
 ==============================================================================
@@ -5838,7 +5870,7 @@ DAMAGE.
 
 ==============================================================================
 libffi
-Source: https://raw.githubusercontent.com/libffi/libffi/v3.4.6/LICENSE (the same in v3.4.7 and v3.4.8)
+Source: https://raw.githubusercontent.com/libffi/libffi/v3.4.6/LICENSE (the same in v3.4.8)
 ==============================================================================
 
 libffi - Copyright (c) 1996-2024  Anthony Green, Red Hat, Inc and others.
@@ -7393,12 +7425,181 @@ written authorization of the copyright holder.
 
 ==============================================================================
 Nettle 3.10
-Source: https://git.lysator.liu.se/nettle/nettle/-/raw/nettle_3.10_release_20240616/README (the part on its licence)
+Source: https://ftp.gnu.org/gnu/nettle/nettle-3.10.tar.gz, aes.h (its notice)
 ==============================================================================
 
-GNU Nettle is free software; you can redistribute it and/or modify it
-under the terms contained in the files COPYING* (see the manual for
-information on how these licenses apply).
+/* aes.h
+
+   The aes/rijndael block cipher.
+
+   Copyright (C) 2001, 2013 Niels Möller
+
+   This file is part of GNU Nettle.
+
+   GNU Nettle is free software: you can redistribute it and/or
+   modify it under the terms of either:
+
+     * the GNU Lesser General Public License as published by the Free
+       Software Foundation; either version 3 of the License, or (at your
+       option) any later version.
+
+   or
+
+     * the GNU General Public License as published by the Free
+       Software Foundation; either version 2 of the License, or (at your
+       option) any later version.
+
+   or both in parallel, as here.
+
+   GNU Nettle is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+   General Public License for more details.
+
+   You should have received copies of the GNU General Public License and
+   the GNU Lesser General Public License along with this program.  If
+   not, see http://www.gnu.org/licenses/.
+*/
+
+==============================================================================
+GMP 6.3.0
+Source: https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz, README (lines 1 to 27)
+==============================================================================
+
+Copyright 1991, 1996, 1999, 2000, 2007 Free Software Foundation, Inc.
+
+This file is part of the GNU MP Library.
+
+The GNU MP Library is free software; you can redistribute it and/or modify
+it under the terms of either:
+
+  * the GNU Lesser General Public License as published by the Free
+    Software Foundation; either version 3 of the License, or (at your
+    option) any later version.
+
+or
+
+  * the GNU General Public License as published by the Free Software
+    Foundation; either version 2 of the License, or (at your option) any
+    later version.
+
+or both in parallel, as here.
+
+The GNU MP Library is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received copies of the GNU General Public License and the
+GNU Lesser General Public License along with the GNU MP Library.  If not,
+see https://www.gnu.org/licenses/.
+
+==============================================================================
+libunistring 1.3
+Source: https://ftp.gnu.org/gnu/libunistring/libunistring-1.3.tar.xz, README (its part "Copyright")
+==============================================================================
+
+Copyright
+---------
+
+The libunistring library and its header files are dual-licensed under
+"the GNU LGPLv3+ or the GNU GPLv2+". This means, you can use it under either
+  - the terms of the GNU Lesser General Public License (LGPL) version 3 or
+    (at your option) any later version, or
+  - the terms of the GNU General Public License (GPL) version 2 or
+    (at your option) any later version, or
+  - the same dual license "the GNU LGPLv3+ or the GNU GPLv2+".
+
+You find the GNU LGPL version 3 in the file COPYING.LIB.  This license is
+based on the GNU GPL version 3, see file COPYING.
+
+You can find the GNU GPL version 2 at
+<https://www.gnu.org/licenses/old-licenses/gpl-2.0.html>.
+
+Note: This dual license makes it possible for the libunistring library
+to be used by packages under GPLv2 or GPLv2+ licenses, in particular. See
+the table in <https://www.gnu.org/licenses/gpl-faq.html#AllCompatibility>.
+
+The documentation is under another license; see in the documentation.
+
+==============================================================================
+libiconv 1.17
+Source: https://ftp.gnu.org/gnu/libiconv/libiconv-1.17.tar.gz, README (its part "Copyright"), then the notices of lib/iconv.c and libcharset/lib/localcharset.c
+==============================================================================
+
+Copyright
+---------
+
+The libiconv and libcharset _libraries_ and their header files are under LGPL,
+see file COPYING.LIB.
+
+The iconv _program_ and the documentation are under GPL, see file COPYING.
+
+--- lib/iconv.c
+
+/*
+ * Copyright (C) 1999-2008, 2011, 2016, 2018, 2020, 2022 Free Software Foundation, Inc.
+ * This file is part of the GNU LIBICONV Library.
+ *
+ * The GNU LIBICONV Library is free software; you can redistribute it
+ * and/or modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either version 2.1
+ * of the License, or (at your option) any later version.
+ *
+ * The GNU LIBICONV Library is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with the GNU LIBICONV Library; see the file COPYING.LIB.
+ * If not, see <https://www.gnu.org/licenses/>.
+ */
+
+--- libcharset/lib/localcharset.c
+
+/* Determine a canonical name for the current locale's character encoding.
+
+   Copyright (C) 2000-2006, 2008-2019 Free Software Foundation, Inc.
+
+   This program is free software; you can redistribute it and/or modify it
+   under the terms of the GNU Lesser General Public License as published
+   by the Free Software Foundation; either version 2, or (at your option)
+   any later version.
+
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+   Lesser General Public License for more details.
+
+   You should have received a copy of the GNU Lesser General Public License
+   along with this program; if not, see <https://www.gnu.org/licenses/>.  */
+
+==============================================================================
+utf8mac.h (in libiconv)
+Source: https://github.com/macports/macports-ports/blob/27f1be17ed90b3f39356f6d07df84fdd7af5a36a/textproc/libiconv/files/patch-utf8mac.diff, lib/utf8mac.h (its notice; the older form of the patch, at 4aac31a17a1da3aa5a776d48862980724aacb399, names only 2003)
+==============================================================================
+
+/*
+ * Copyright (C) 2003, 2013 Apple Computer, Inc. All rights reserved.
+ *
+ * This file is part of the GNU LIBICONV Library.
+ *
+ * The GNU LIBICONV Library is free software; you can redistribute it
+ * and/or modify it under the terms of the GNU Library General Public
+ * License as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * The GNU LIBICONV Library is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Library General Public License for more details.
+ *
+ * You should have received a copy of the GNU Library General Public
+ * License along with the GNU LIBICONV Library; see the file COPYING.LIB.
+ * If not, write to the Free Software Foundation, Inc., 59 Temple Place -
+ * Suite 330, Boston, MA 02111-1307, USA.
+ */
 
 ==============================================================================
 libtasn1 4.20.0

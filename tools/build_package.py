@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -223,10 +224,11 @@ def check_wine_notices(system, runtime):
     """Stop if a library that is not Wine's own has no line in its licence file."""
     notices = (LICENSES / f"wine-{system}.txt").read_text(encoding="utf-8").splitlines()
     covered = {line.partition(" | ")[0] for line in notices}
-    for path in sorted((runtime / "lib").rglob("*")):
+    for path in sorted(runtime.rglob("*")):
         rel = path.relative_to(runtime).as_posix()
-        if (path.is_file() and not path.is_symlink() and not rel.startswith("lib/wine/")
-                and (path.suffix == ".dylib" or ".so" in path.suffixes) and rel not in covered):
+        library = path.suffix == ".dylib" or ".so" in path.suffixes
+        wines = re.fullmatch(r"lib/wine/[^/]+-unix/(?!lib)[^/.]+\.so", rel)
+        if library and not wines and path.is_file() and not path.is_symlink() and rel not in covered:
             sys.exit(f"licenses/wine-{system}.txt does not name {rel}")
 
 
