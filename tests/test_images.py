@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -88,7 +89,7 @@ def test_cue(tmp_path, mode):
 
 @pytest.mark.parametrize("text", [
     b"\xef\xbb\xbffile X.BIN binary\ntrack 1 mode1/2352\nindex 1 0:0:0",
-    b'REM GENRE x\nCATALOG 1\nFILE "x.BIN" BINARY\nTRACK 01 MODE1/2352\nFLAGS DCP\nINDEX 01 00:00:00\n'
+    b'REM GENRE x\nCATALOG 1\nFILE "x.BIN" BINARY\nTRACK 01 MODE1/2352\nFLAGS DCP\nINDEX 01 00:00:00 ;x\n'
     b"TRACK 02 AUDIO\nINDEX 01 10:00:00\n",
 ])
 def test_cue_spellings(tmp_path, text):
@@ -143,10 +144,45 @@ def test_cue_without_its_bin_names_it(tmp_path):
     (b"FILE x.bin BINARY\nTRACK 01 MODE2/2336\nINDEX 01 00:00:00", "MODE2/2336"),
     (b"TRACK 01 MODE1/2352\nINDEX 01 00:00:00", "data track"),
     (b"", "data track"), (bytes(range(256)) * 9, "data track"),
+    (b"FILE x.bin BINARY\nTRACK 01 MODE1/2352\nINDEX 01 " + b"1" * 5000 + b":00:00", "data track"),
+    (b"FILE x.bin BINARY\nTRACK 01 MODE1/2352\nINDEX " + b"1" * 5000 + b" 00:00:00", "data track"),
+    (b"FILE x.bin BINARY\nTRACK 01 " + b"A" * 500_000, "not supported"),
+    (b"FILE" + b" " * 500_000 + b"\n" + b"FILE x" + b" " * 500_000 + b"y\x00\n", "data track"),
+    (b"FILE" + b" " * 20_000 + b"x" * 20_000 + b" BINARY\nTRACK 1 MODE1/2352\nINDEX 1 0:0:0", "not valid"),
+    (b"FILE \"a\0b\" BINARY\nTRACK 1 MODE1/2352\nINDEX 1 0:0:0", "not valid"),
+    (b"FILE \"\" BINARY\nTRACK 1 MODE1/2352\nINDEX 1 0:0:0", "relative"),
+    (b"FILE x.bin BINARY\nTRACK 1 MODE1/2352\nINDEX 1 999:59:74", "data CD"),
+    (b"FILE x.bin BINARY\nTRACK 1 MODE1/2352\nINDEX 1 0:0:100", "data track"),
 ])
 def test_bad_cue(tmp_path, text, reason):
     with pytest.raises(BadImage, match=f"x.cue.*{reason}"):
         Disc(put_cue(tmp_path / "x.cue", text=text or b"\n"))
+    game = game_with(FORM)
+    put_iso(tmp_path / "good.iso")
+    assert find_input(game, tmp_path).discs == {"TESTCD": tmp_path / "good.iso"}
+    (tmp_path / "good.iso").unlink()
+    with pytest.raises(NoGameFound) as e:
+        find_input(game, tmp_path)
+    assert len(message_for(e.value, game)) < 1500
+
+
+def test_folder_named_as_an_image(folder):
+    (folder / "x.iso").mkdir()
+    (folder / "y.cue").mkdir()
+    game = game_with(FORM)
+    with pytest.raises(NoGameFound) as e:
+        find_input(game, folder)
+    text = message_for(e.value, game)
+    assert "x.iso: this is a folder" in text and "y.cue: this is a folder" in text and "Errno" not in text
+
+
+def test_unreadable_image_is_named(folder, monkeypatch):
+    put_iso(folder / "x.iso")
+    real = Path.open
+    monkeypatch.setattr(Path, "open", lambda p, *a, **k: real(folder / "gone", *a, **k) if p.suffix == ".iso"
+                        else real(p, *a, **k))
+    with pytest.raises(BadImage, match="^x.iso: No such file"):
+        Disc(folder / "x.iso")
 
 
 @pytest.mark.parametrize("data", [b"", b"junk" * 20000, iso_bytes()[:34000]])
@@ -187,11 +223,79 @@ def test_pycdlib_is_not_needed():
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
-def test_folder_loop_is_refused(tmp_path):
+def entry(name, start, size, flags=0):
+    data = struct.pack("<I", start) + struct.pack(">I", start) + struct.pack("<I", size) + struct.pack(">I", size)
+    data = b"\0" + data + b"\0" * 7 + bytes([flags]) + b"\0" * 6 + bytes([len(name)]) + name
+    data += b"\0" * (len(data) % 2 == 0)
+    return bytes([len(data) + 1]) + data
+
+
+def raw_iso(path, sectors, root_size=2048, length=200):
+    """An image whose root is sector 20; sectors: number -> its data."""
+    sectors = {17: b"\xffCD001", **sectors}
+    sectors[16] = b"\1CD001" + b"\0" * 34 + b"TESTCD".ljust(32) + b"\0" * 56 + struct.pack("<H", 2048)
+    sectors[16] = sectors[16].ljust(156, b"\0") + entry(b"\0", 20, root_size, 2)
+    data = bytearray(length * 2048)
+    for number, content in sectors.items():
+        data[number * 2048:number * 2048 + len(content)] = content
+    return put(path, bytes(data))
+
+
+def test_folder_loop_is_read_once(tmp_path):
     data = iso_bytes()
     root = struct.unpack("<I", data[16 * 2048 + 158:][:4])[0]
+    disc = Disc(put(tmp_path / "x.iso", with_number(data, entry_at(data, b"DATA"), 2, root)))
+    disc.close()
+    assert dict(disc.files()) == {"README.TXT": 5, "EMPTY": 0}
+
+
+def test_two_folders_with_one_address(tmp_path):
+    disc = Disc(raw_iso(tmp_path / "x.iso", {20: entry(b"A", 21, 2048, 2) + entry(b"B", 21, 2048, 2),
+                                             21: entry(b"X.TXT;1", 30, 5)}))
+    disc.close()
+    assert dict(disc.files()) == {"A/X.TXT": 5}
+
+
+def test_deep_folders_are_refused(tmp_path):
+    chain = {20 + i: entry(b"D", 21 + i, 2048, 2) for i in range(300)}
+    with pytest.raises(BadImage, match="x.iso.*too long"):
+        Disc(raw_iso(tmp_path / "x.iso", chain, length=400))
+
+
+def spy_on_reads(monkeypatch):
+    reads, real = [], Disc._read
+    monkeypatch.setattr(Disc, "_read", lambda self, start, size: reads.append(size) or real(self, start, size))
+    return reads
+
+
+def test_overlapping_folders_are_refused(tmp_path, monkeypatch):
+    reads = spy_on_reads(monkeypatch)
+    root = b"".join(entry(b"F%02d" % i, 21 + i, 100 * 2048, 2) for i in range(40))
+    with pytest.raises(BadImage, match="x.iso.*too large"):
+        Disc(raw_iso(tmp_path / "x.iso", {20: root}))
+    assert sum(reads) <= 5 << 20
+
+
+@pytest.mark.parametrize("where", ["root", "folder"])
+def test_huge_folder_is_refused_before_it_is_read(tmp_path, monkeypatch, where):
+    huge = 600_000_000
+    path = raw_iso(tmp_path / "x.iso", {20: entry(b"D", 21, huge, 2)}, huge if where == "root" else 2048)
+    os.truncate(path, 650_000_000)  # sparse
+    reads = spy_on_reads(monkeypatch)
+    with pytest.raises(BadImage, match="x.iso.*too large"):
+        Disc(path)
+    assert max(reads) == 2048
+
+
+def test_endless_descriptors_are_refused(tmp_path, monkeypatch):
+    path = raw_iso(tmp_path / "x.iso", {i: b"\2CD001" for i in range(18, 1000)}, length=1000)
+    data = bytearray(path.read_bytes())
+    data[16 * 2048] = data[17 * 2048] = 2
+    path.write_bytes(data)
+    reads = spy_on_reads(monkeypatch)
     with pytest.raises(BadImage, match="x.iso"):
-        Disc(put(tmp_path / "x.iso", with_number(data, entry_at(data, b"DATA"), 2, root)))
+        Disc(path)
+    assert len(reads) <= 100
 
 
 @pytest.mark.parametrize("length", [10, 33, 200])
@@ -211,7 +315,7 @@ def test_name_longer_than_its_entry_is_refused(tmp_path):
         Disc(put(tmp_path / "x.iso", data[:at + 32] + b"\xff" + data[at + 33:]))
 
 
-@pytest.mark.parametrize("size", [0xffffffff, 10_000_000])
+@pytest.mark.parametrize("size", [1_000_000])
 def test_folder_past_the_end_is_refused(tmp_path, size):
     data = iso_bytes()
     with pytest.raises(BadImage, match="x.iso.*incomplete"):
@@ -240,18 +344,32 @@ def test_bad_block_size_is_refused(tmp_path, size):
 
 
 @pytest.mark.parametrize("name", [b"../../E.TXT", b"A/../../E.T", b"..\\..\\E.TXT", b"C:EVIL1.TXT", b"A\0B\0\0\0\0\0\0\0\0"])
-def test_unsafe_name_is_refused(tmp_path, name):
-    data = iso_bytes(files={"/ABCDEFGH.TX;1": b"x"})
+def test_unsafe_name_hides_only_that_file(tmp_path, name):
+    data = iso_bytes(files={"/ABCDEFGH.TX;1": b"x", "/OTHER.TXT;1": b"other"})
     assert len(name) == 11
-    with pytest.raises(BadImage, match="x.iso"):
-        Disc(put(tmp_path / "x.iso", data.replace(b"ABCDEFGH.TX", name)))
+    disc = Disc(put(tmp_path / "x.iso", data.replace(b"ABCDEFGH.TX", name)))
+    disc.extract_all(tmp_path / "a" / "out")
+    disc.close()
+    assert tree(tmp_path) == ["a/out/OTHER.TXT", "x.iso"]
+    assert dict(disc.files()) == {"OTHER.TXT": 5}
 
 
-@pytest.mark.parametrize("name", [b".. ", b"..."])
-def test_folder_name_that_windows_reads_as_the_parent_is_refused(tmp_path, name):
-    data = iso_bytes(files={"/ABC/X.TXT;1": b"x"})
-    with pytest.raises(BadImage, match="x.iso"):
-        Disc(put(tmp_path / "x.iso", data.replace(b"\x03ABC", b"\x03" + name)))
+@pytest.mark.parametrize("name", [b".. ", b"...", b"CON", b"nul", b"A:B"])
+def test_unsafe_folder_name_hides_only_that_folder(tmp_path, name):
+    data = iso_bytes(files={"/ABC/X.TXT;1": b"x", "/OTHER.TXT;1": b"other"})
+    disc = Disc(put(tmp_path / "x.iso", data.replace(b"\x03ABC", b"\x03" + name)))
+    disc.close()
+    assert dict(disc.files()) == {"OTHER.TXT": 5}
+
+
+@pytest.mark.parametrize("name, safe", [
+    *[(n, False) for n in ("CON", "con.txt", "NUL.A.B", "AUX .TXT", "PRN", "COM1.DAT", "LPT9", "COM\xb9", "CONIN$", "conout$",
+                           "A*B", "A?B", 'A"B', "A<B", "A>B", "A|B")],
+    *[(n, True) for n in ("CONSOLE.TXT", "COM.DAT", "COM10", "NULL", "A.CON", "_CON", "A B", "A'B", "\xc9T\xc9.TXT")]])
+def test_names_that_windows_cannot_write(tmp_path, name, safe):
+    disc = Disc(raw_iso(tmp_path / "x.iso", {20: entry(name.encode("latin-1") + b";1", 30, 0)}))
+    disc.close()
+    assert [n for n, _ in disc.files()] == [name] * safe
 
 
 def test_associated_file_is_not_listed(tmp_path):  # the resource fork on a Mac disc
@@ -418,6 +536,9 @@ def test_finds_a_cue(folder):
 def test_finds_a_disc_one_level_deeper(folder):
     iso = put_iso(folder / "Demo" / "x.iso")
     found = find_input(game_with(FORM), folder)
+    assert found.discs == {"TESTCD": iso}
+    put(folder / "Demo" / "PATCH.EXE", b"patch")
+    found = find_input(game_with(images_form(README, FileCheck("PATCH.EXE", 5))), folder)
     assert (found.root, found.discs) == (folder / "Demo", {"TESTCD": iso})
 
 
@@ -440,6 +561,97 @@ def test_image_is_used_before_a_folder(folder):
     put_folder_disc(folder / "d")
     iso = put_iso(folder / "z.iso")
     assert find_input(game_with(FORM), folder).discs == {"TESTCD": iso}
+
+
+@pytest.mark.parametrize("extra", [None, "z.iso"])
+def test_finds_images_in_folders_of_their_own(folder, extra):
+    first = put_iso(folder / "Disc 1" / "x.iso", label="ONE", files={"/X.DAT;1": b"1"})
+    second = put_cue(folder / "Disc 2" / "x.cue", data=iso_bytes(label="TWO", files={"/X.DAT;1": b"2"}))
+    put_iso(folder / "Disc 1" / "deeper" / "z.iso", label="THREE")
+    if extra:
+        put_iso(folder / extra, label="OTHER")
+    form = images_form(FileCheck("X.DAT", 1, sha(b"1"), "ONE"), FileCheck("X.DAT", 1, sha(b"2"), "TWO"))
+    found = find_input(game_with(form), folder)
+    assert (found.root, found.discs) == (folder, {"ONE": first, "TWO": second})
+    assert unchanged(found)
+    with pytest.raises(NoGameFound):
+        find_input(game_with(images_form(replace(README, disc="THREE"))), folder)
+
+
+def test_image_beside_the_files_is_used_before_one_in_a_folder(folder):
+    put_iso(folder / "a" / "x.iso")
+    top = put_iso(folder / "z.iso")
+    assert find_input(game_with(FORM), folder).discs == {"TESTCD": top}
+
+
+@pytest.fixture
+def lock():
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("every folder can be read")
+    locked = []
+    yield lambda path: locked.append(path) or path.chmod(0)
+    for path in locked:
+        path.chmod(0o700)
+
+
+@pytest.mark.parametrize("name", ["lost+found", "a", "Data"])
+@pytest.mark.parametrize("place", [".", "Disc 1"])
+def test_unreadable_folder_does_not_hide_an_image(folder, lock, name, place):
+    iso = put_iso(folder / place / "x.iso")
+    (folder / name).mkdir()
+    lock(folder / name)
+    game = game_with(FORM)
+    assert find_input(game, folder).discs == {"TESTCD": iso}
+    iso.unlink()
+    (folder / "Other").mkdir(exist_ok=True)
+    put(folder / "README.TXT", b"hello")
+    with pytest.raises(WrongEdition) as e:
+        find_input(game, folder)
+    assert message_for(e.value, game).count(f"{name}: Permission denied") == 1
+
+
+def test_unreadable_folder_in_another_folder_does_not_hide_an_image(folder, lock):
+    put_iso(folder / "x.iso")
+    (folder / "Other" / "Data").mkdir(parents=True)
+    lock(folder / "Other" / "Data")
+    assert find_input(game_with(FORM), folder).discs == {"TESTCD": folder / "x.iso"}
+
+
+def test_unreadable_folder_of_a_file_beside_the_images(folder, lock):
+    put_iso(folder / "x.iso")
+    (folder / "a" / "b").mkdir(parents=True)
+    (folder / "c").mkdir()
+    lock(folder / "a" / "b")
+    game = game_with(images_form(README, FileCheck("a/b/PATCH.EXE", 5)))
+    with pytest.raises(NoGameFound) as e:
+        find_input(game, folder)
+    assert "Permission denied" in message_for(e.value, game)
+
+
+def test_two_labels_name_an_unreadable_folder_once(folder, lock):
+    (folder / "Other" / "Data").mkdir(parents=True)
+    lock(folder / "Other" / "Data")
+    (folder / "c").mkdir()
+    game = game_with(images_form(MOVIE_CHECK, replace(MOVIE_CHECK, disc="SECOND")))
+    with pytest.raises(NoGameFound) as e:
+        find_input(game, folder)
+    assert message_for(e.value, game).count("Permission denied") == 1
+
+
+def test_unreadable_folder_of_the_only_copy(folder, lock):
+    (folder / "lost+found").mkdir()
+    (folder / "Other").mkdir()
+    lock(folder / "lost+found")
+    with pytest.raises(NoGameFound) as e:
+        find_input(game_with(FORM), folder)
+    assert "lost+found" in message_for(e.value, GAME)
+
+
+def test_copy_that_cannot_be_read_does_not_hide_the_next(folder, lock):
+    put_folder_disc(folder / "a")
+    put_folder_disc(folder / "b")
+    lock(folder / "a" / "ReadMe.txt")
+    assert find_input(game_with(FORM), folder).discs == {"TESTCD": folder / "b"}
 
 
 def test_same_path_on_two_discs(folder):
@@ -707,6 +919,38 @@ def test_bad_from_disc(disc_env, bad, reason):
     with pytest.raises(CannotPrepare, match=reason):
         run(disc_env, assembled(bad))
     assert not (disc_env.state / "work").exists()
+
+
+@pytest.mark.parametrize("to", [".", "cd", "cd/Data"])
+def test_file_never_replaces_a_folder(disc_env, to):
+    with pytest.raises(CannotPrepare, match="folder"):
+        run(disc_env, assembled(step(), step("readme.txt", to)))
+
+
+@pytest.mark.parametrize("listed", [(), ("data/EMPTY.exe",)])
+@pytest.mark.parametrize("steps, patched", [
+    ([step()], "cd/Data/Empty.Exe"), ([step(to=".")], "data/Empty.Exe"), ([step("data", "c")], "c/Empty.Exe")])
+def test_patched_file_gets_the_patch_spelling(env, steps, patched, listed):
+    put_iso(env.game_dir / "x.iso", files={"/README.TXT;1": b"hello", "/DATA/EMPTY.EXE;1": b"OLD!",
+                                           "/DATA/MOVIE.AVI;1": MOVIE})
+    folder, name = patched.rsplit("/", 1)
+    env.script(f"import pathlib, sys\n(pathlib.Path(sys.argv[1]) / '{name}').write_bytes(b'NEW!')")
+    game = replace(assembled(*steps), patches=[{"script": "patch.py", "dir": folder, "files": {name: sha(b"OLD!")}}])
+    game.inputs[0].identify.extend(FileCheck(path, 4, None, "TESTCD") for path in listed)
+    p = run(env, game)
+    assert (p.work / patched).read_bytes() == b"NEW!" and patched in tree(p.work)
+    assert (p.work / folder / "Movie.avi").read_bytes() == MOVIE
+
+
+def test_patched_file_of_a_folder_disc_gets_the_patch_spelling(env):
+    put(env.game_dir / "d" / "README.TXT", b"hello")
+    put(env.game_dir / "d" / "DATA" / "MOVIE.AVI", MOVIE)
+    put(env.game_dir / "d" / "empty.exe", b"OLD!")
+    env.script("import pathlib, sys\n(pathlib.Path(sys.argv[1]) / 'EMPTY.EXE').write_bytes(b'NEW!')")
+    game = replace(assembled(step()), patches=[
+        {"script": "patch.py", "dir": "cd", "files": {"EMPTY.EXE": sha(b"OLD!")}}])
+    assert (run(env, game).work / "cd" / "EMPTY.EXE").read_bytes() == b"NEW!"
+    assert (env.game_dir / "d" / "empty.exe").read_bytes() == b"OLD!"
 
 
 def test_damaged_image_cannot_be_prepared(env):
