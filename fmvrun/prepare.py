@@ -6,14 +6,18 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path, PurePosixPath
 
-from fmvrun.game import Found, Game, check_path, find_input, matches, resolve, speller, unchanged
+from fmvrun.game import (Found, Game, InputForm, NoGameFound, WrongEdition, check_path, find_input, matches, resolve,
+                         speller, unchanged)
 from fmvrun.images import Disc
 from fmvrun.paths import state_dir
+from fmvrun.programs import run_tool, tool_program
 
 PLACEHOLDER = "put your game here.txt"
 
@@ -110,9 +114,10 @@ def _link_or_copy(src, dst):
 
 
 def link_tree(src: Path, dst: Path, copy: Iterable[str] = (), names: Mapping[str, str] = {},
-              skip: Iterable[str] = ()) -> None:
+              skip: Iterable[str] = (), place: Callable[[Path, Path], None] = _link_or_copy) -> None:
     """Mirror src into dst with a link per file. What dst already has stays.
 
+    place: what is done instead of linking.
     copy, skip: patterns relative to dst, in any case; what they match is copied or left out.
     names: lower-case path -> spelling in dst. Other names keep theirs.
     """
@@ -132,7 +137,7 @@ def link_tree(src: Path, dst: Path, copy: Iterable[str] = (), names: Mapping[str
                 if real not in above and (target.is_dir() or not os.path.lexists(target)):
                     mirror(item, rel + "/", above | {real})
             elif item.is_file() and not os.path.lexists(target):
-                (_copy if matches(rel, copy) else _link_or_copy)(item, target)
+                (_copy if matches(rel, copy) else place)(item, target)
 
     # a folder link to a parent of src or dst would never end either
     ends = [Path(os.path.realpath(p)) for p in (src, dst)]
@@ -201,8 +206,64 @@ def _from_disc(step, found, work, res, progress):
 STEPS["from_disc"] = _from_disc
 
 
-def _run_step(step, found, work, res, progress):
-    handler = next((STEPS[key] for key in step if key in STEPS), None)
+def _patched(game):
+    return [(PurePosixPath(p["dir"]) / name).as_posix() for p in game.patches for name in p["files"]]
+
+
+def _spelling(game: Game, form: InputForm | None) -> dict[str, str]:
+    """The names for link_tree of the game's files and, if there is one, of a folder form."""
+    names = {path.lower(): path for path in _patched(game)}  # the scripts open these exact names
+    for check in form.identify if form else ():
+        names.setdefault(check.path.lower(), check.path)
+    return names
+
+
+def _game_data(game, places, progress):
+    """The place, or the folder in it, that a folder form of the game accepts, and that form."""
+    game = replace(game, inputs=[form for form in game.inputs if form.form == "folder"])
+    if not game.inputs:
+        return places[0], None
+    errors = []
+    for place in places:
+        try:
+            found = find_input(game, place, progress=progress)
+            return found.root, found.form
+        except (NoGameFound, WrongEdition) as e:
+            errors.append(e)
+    raise next((e for e in errors if isinstance(e, WrongEdition)), errors[0])
+
+
+def _innoextract(game, step, found, work, res, progress):
+    name, program = step["innoextract"], tool_program(res, "innoextract")
+    setup = resolve(found.root, name)
+    if setup is None:
+        raise CannotPrepare(work, f"{name} is missing.")
+    with tempfile.TemporaryDirectory(dir=work) as folder:  # innoextract would write through links that work has
+        started = time.monotonic()
+        progress(f"Unpacking {setup.name}")
+        try:
+            status, output = run_tool(
+                [str(program), "--gog", "-s", "-d", folder, str(setup)],
+                lambda: progress(f"Unpacking {setup.name}: {time.monotonic() - started:.0f} seconds"))
+        except OSError as e:
+            raise CannotPrepare(work, f"The program that unpacks {setup.name} could not be started:\n{program}\n\n{e}"
+                                ) from e
+        if status:
+            last = "\n".join(output.splitlines()[-10:])
+            raise CannotPrepare(work, f"{setup.name} could not be unpacked (status {status}).\n\n{last}")
+        # GOG's installers have the game either in app or at the top, with other folders beside it
+        places = [place for sub in dict.fromkeys((step.get("subdir", "app"), "app", "."))
+                  if (place := inside(Path(folder), sub)).is_dir()]
+        try:
+            source, form = _game_data(game, places, progress)
+        except (NoGameFound, WrongEdition) as e:
+            raise CannotPrepare(work, f"{setup.name} did not unpack to the files of the game.\n\n{e}") from e
+        link_tree(source, work, names=_spelling(game, form), place=os.rename)
+
+
+def _run_step(game, step, found, work, res, progress):
+    steps = {**STEPS, "innoextract": partial(_innoextract, game)}
+    handler = next((steps[key] for key in step if key in steps), None)
     if handler is None:
         raise CannotPrepare(work, f"Unknown step in game.json: {step}")
     handler(step, found, work, res, progress)
@@ -256,22 +317,18 @@ def _build(game, found, state, res, progress):
 
 def _fill_and_swap(game, found, state, res, progress):
     new, work, old = state / "work.tmp", state / "work", state / "work.old"
-    patched = [(PurePosixPath(p["dir"]) / name).as_posix() for p in game.patches for name in p["files"]]
     progress("Preparing the game files")
     new.mkdir()
     if found.form.form == "folder":
-        names = {path.lower(): path for path in patched}  # the scripts open these exact names
-        for check in found.form.identify:
-            names.setdefault(check.path.lower(), check.path)
-        link_tree(found.root, new, game.writable, names)
+        link_tree(found.root, new, game.writable, _spelling(game, found.form))
     for step in found.form.assemble:
-        _run_step(step, found, new, res, progress)
+        _run_step(game, step, found, new, res, progress)
     for patch in game.patches:
         run_patch(res / "fixes" / patch["script"], inside(new, patch["dir"]), patch["files"])
     for rel in list(_writable(new, game.writable)):
         _make_real(new / rel)
     if work.is_dir():
-        _keep_writable(work, new, game.writable, patched)
+        _keep_writable(work, new, game.writable, _patched(game))
     # From here on work.tmp has the saves too. A kill before the last rename leaves work or work.old (_recover).
     (state / "prepared.json").unlink(missing_ok=True)
     if work.is_dir():
