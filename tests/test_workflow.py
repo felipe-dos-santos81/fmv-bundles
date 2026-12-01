@@ -1,5 +1,6 @@
 import importlib
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -15,6 +16,44 @@ from fmvrun.game import InputForm
 sys.path.append(str(Path(__file__).resolve().parent.parent / "tools"))
 list_games = importlib.import_module("list_games")
 smoke_test = importlib.import_module("smoke_test")
+
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOW = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+
+
+def job(name):
+    return re.search(rf"^  {name}:\n((?:    .*\n|\n|  #.*\n)*)", WORKFLOW, re.M).group(1)
+
+
+def test_jobs_run_only_if_a_cell_needs_them():
+    needs = re.search(r"needs: \[matrix, (.*)\]", job("package")).group(1).split(", ")
+    words = {name: name for name in needs} | {"dosbox-conf": "dosbox"}
+    for name in needs:
+        assert f"if: contains(needs.matrix.outputs.cells, '\"{words[name]}\"')\n" in job(name)
+
+
+def test_only_dosbox_games_need_the_dosbox_job(cells):
+    assert '"dosbox"' not in json.dumps(cells(id="a", family="scummvm"))
+    assert '"dosbox"' in json.dumps(cells(id="b", family="dosbox"))
+
+
+def test_cache_of_scummvm():
+    """It must not outlive the image, the packages or the commands that it was built with."""
+    text = job("scummvm-linux")
+    [key] = re.findall("key: (.*)", text)
+    assert "steps.source.outputs.sha256" in key and "env.IMAGE" in key
+    assert "hashFiles('tools/*_scummvm_linux.sh', '.github/workflows/build.yml')" in key
+    assert "IMAGE: ubuntu:22.04\n" in text and text.count('"$IMAGE" bash') == 2
+
+
+def test_the_release_build_is_pinned():
+    lines = (ROOT / "constraints.txt").read_text(encoding="utf-8").splitlines()
+    assert all(re.fullmatch(r"[a-z-]+==[0-9.]+", line) for line in lines if not line.startswith("#"))
+    assert {line.split("==")[0] for line in lines} >= {"pillow", "pyinstaller", "pyinstaller-hooks-contrib", "setuptools"}
+    assert "\nenv:\n" in WORKFLOW
+    for name in ("PIP_CONSTRAINT", "PIP_BUILD_CONSTRAINT"):
+        assert f"\n  {name}: constraints.txt" in WORKFLOW
 
 
 @pytest.fixture

@@ -18,6 +18,10 @@ concurrency:
 defaults:
   run:
     shell: bash
+env:
+  # Before 26.2, pip builds with the first one; since 25.3, also with the second one.
+  PIP_CONSTRAINT: constraints.txt
+  PIP_BUILD_CONSTRAINT: constraints.txt
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -54,40 +58,44 @@ jobs:
           cells=$(python tools/list_games.py --game "$GAME")
           echo "cells=$cells" | tee -a "$GITHUB_OUTPUT"
 
-  # This job and the next three run only if the "built" of a cell names their artifact.
+  # This job and the next four run only if a cell names their artifact in "built", or the runtime that they check.
   scummvm-linux:
     needs: matrix
     if: contains(needs.matrix.outputs.cells, '"scummvm-linux"')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      IMAGE: ubuntu:22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: source
-        run: echo "sha256=$(jq -r .scummvm.source.sha256 runtimes.json)" >> "$GITHUB_OUTPUT"
+        run: jq -r '.scummvm.source | "sha256=\(.sha256)", "url=\(.url)"' runtimes.json >> "$GITHUB_OUTPUT"
       - id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/scummvm-linux.tar
-          key: scummvm-linux-${{ steps.source.outputs.sha256 }}-${{ hashFiles('tools/*_scummvm_linux.sh') }}
+          key: scummvm-linux-${{ env.IMAGE }}-${{ steps.source.outputs.sha256 }}-${{ hashFiles('tools/*_scummvm_linux.sh', '.github/workflows/build.yml') }}
       - if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          URL: ${{ steps.source.outputs.url }}
         run: |
           python3 tools/fetch_runtime.py scummvm source build/source/scummvm
           tar -cf build/source.tar -C build/source scummvm
           mkdir build/scummvm
           # shellcheck disable=SC2016 # for the shell of the container
-          docker run --rm -e OWNER="$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$PWD/build/scummvm:/out" ubuntu:22.04 bash -euc '
+          docker run --rm -e OWNER="$(id -u):$(id -g)" -e URL -v "$PWD:/repo:ro" -v "$PWD/build/scummvm:/out" "$IMAGE" bash -euc '
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends $(/repo/tools/build_scummvm_linux.sh --packages)
-            /repo/tools/build_scummvm_linux.sh /repo/build/source.tar /out
+            /repo/tools/build_scummvm_linux.sh /repo/build/source.tar /out "$URL"
             chown -R "$OWNER" /out'
           tar -cf build/scummvm-linux.tar -C build/scummvm .
       - run: |
           mkdir -p build/check
           tar -xf build/scummvm-linux.tar -C build/check
           # shellcheck disable=SC2016 # for the shell of the container
-          docker run --rm -v "$PWD/tools:/tools:ro" -v "$PWD/build/check:/out:ro" ubuntu:22.04 bash -euc '
+          docker run --rm -v "$PWD/tools:/tools:ro" -v "$PWD/build/check:/out:ro" "$IMAGE" bash -euc '
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends $(/tools/check_scummvm_linux.sh --packages)
             /tools/check_scummvm_linux.sh /out'
@@ -167,6 +175,7 @@ jobs:
 
   dosbox-conf:
     needs: matrix
+    if: contains(needs.matrix.outputs.cells, '"dosbox"')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
