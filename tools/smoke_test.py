@@ -71,7 +71,7 @@ def smoke(game, system, out):
             run("codesign", "--verify", "--deep", "--strict", app)
         if system != "windows":
             programs = [res / "tools" / "innoextract", res / "runtime" / "bin" / "wine",
-                        runtime_program(res, game.family, system)]
+                        res / "runtime" / "bin" / "wineserver", runtime_program(res, game.family, system)]
             for program in filter(Path.is_file, programs):
                 if system == "macos":
                     run("codesign", "--verify", program)

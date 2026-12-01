@@ -33,7 +33,7 @@ def _check_rosetta():
 def _run(argv, env, **options):
     try:
         return subprocess.run(argv, env={**os.environ, **env}, check=False, stdin=subprocess.DEVNULL,
-                              stderr=subprocess.STDOUT, **options).returncode
+                              stderr=subprocess.STDOUT, **options)
     except OSError as e:
         raise GameNotStarted(f"Wine could not be started:\n{argv[0]}\n\n{e}") from e
 
@@ -50,12 +50,14 @@ def _programs(res):
 
 
 def _check_not_running(env, wineserver):
-    status = _run([wineserver, "-k0"], env, stdout=subprocess.DEVNULL)  # asks, and ends nothing
-    if status == 0:
+    # asks, and ends nothing
+    done = _run([wineserver, "-k0"], env, stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
+    if done.returncode == 0:
         raise GameNotStarted("The game is still running. Close it, then start it again.\n\n"
                              "If you cannot see it, restart the computer.")
-    if status != 1:  # it did not answer
-        raise GameNotStarted(f"Wine could not be started:\n{wineserver}\n\nIt ended with status {status}.")
+    if done.returncode != 1:  # it did not answer
+        raise GameNotStarted(f"Wine could not be started:\n{wineserver}\n\n"
+                             f"It ended with status {done.returncode}.\n{done.stdout}".rstrip())
 
 
 def check_launch(state: Path, res: Path) -> None:
@@ -105,7 +107,7 @@ def _make_bottle(p, res, bottle, env, wine, wineserver):
         for argv in ([wine, "wineboot", "-i"], [wineserver, "-w"],
                      *([wine, "regedit", "/S", "Z:" + str(file).replace("/", "\\")] for file in fragments),
                      [wineserver, "-w"]):  # when it ends, the registry is on disk
-            status = _run(argv, env, cwd=p.state, stdout=log)
+            status = _run(argv, env, cwd=p.state, stdout=log).returncode
             if status:
                 step = " ".join([Path(argv[0]).name, *argv[1:]])
                 raise GameNotStarted(f"Wine could not be set up: {step} ended with status {status}.\n\n"

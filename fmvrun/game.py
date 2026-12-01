@@ -247,7 +247,11 @@ def _folders(folder, listings):
 
 def _in_folder(folder, path, listings):
     found = resolve(folder, path, listings)
-    return _Item(found.stat().st_size, lambda: found.open("rb")) if found and found.is_file() else None
+    try:
+        return _Item(found.stat().st_size, lambda: found.open("rb")) if found and found.is_file() else None
+    except OSError:
+        listings[found.parent] = {}  # as if it could not be listed: one error for each folder is enough
+        raise
 
 
 def _in_image(disc, path):
@@ -301,11 +305,13 @@ def _locate_discs(form, root, listings, images, hashes, progress):
 def _locate(form, root, listings, images, hashes, progress):
     """The input's items, in the order of form.identify (None: not there), its discs and the sizes of their images."""
     items = [None] * len(form.identify)
-    with images.skipping(root):
-        if form.form == "images":
+    if form.form == "images":
+        with images.skipping(root):
             return _locate_discs(form, root, listings, images, hashes, progress)
+    else:
         for n, check in enumerate(form.identify):
-            items[n] = _in_folder(root, check.path, listings)
+            with images.skipping(root):
+                items[n] = _in_folder(root, check.path, listings)
     return items, {}, {}
 
 
