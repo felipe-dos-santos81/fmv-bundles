@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import sys
 import time
 from dataclasses import replace
@@ -577,6 +578,99 @@ def test_failed_swap_keeps_the_saves(env, monkeypatch):
     assert (run(env, NEWER).work / "SAVE.SAV").read_bytes() == b"mine"
 
 
+def test_kept_saves_are_on_the_disk_before_the_old_ones_go(env, monkeypatch):
+    work = run(env).work
+    put(work / "SAVE.SAV", b"mine")
+    put(work / "SLOT" / "1" / "B.SAV", b"mine")
+    synced, checked, fsync, remove = set(), [], os.fsync, prepare_module._remove
+
+    def spy(fd):
+        fsync(fd)
+        synced.add(os.fstat(fd).st_ino)
+
+    def check(path):
+        if path.name == "work.old" and path.exists():
+            kept = [work / "SAVE.SAV", work / "SLOT" / "1" / "B.SAV"]
+            if os.name != "nt":
+                kept += [work / "SLOT" / "1", work / "SLOT", work, env.state]
+            checked.append([p for p in kept if p.stat().st_ino not in synced])
+        remove(path)
+    monkeypatch.setattr(os, "fsync", spy)
+    monkeypatch.setattr(prepare_module, "_remove", check)
+    run(env, NEWER)
+    assert checked == [[]] and not (env.state / "work.old").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="folders are not synced")
+@pytest.mark.parametrize("code, folder, fails", [
+    (errno.EIO, False, True), (errno.EIO, True, True), (errno.EINVAL, True, False), (errno.ENOTSUP, True, False)])
+def test_saves_that_cannot_be_written_to_the_disk(env, monkeypatch, code, folder, fails):
+    put(run(env).work / "SAVE.SAV", b"mine")
+
+    def fail(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode) == folder:
+            raise OSError(code, os.strerror(code))
+    with monkeypatch.context() as m:
+        m.setattr(os, "fsync", fail)
+        if fails:
+            with pytest.raises(CannotPrepare, match=os.strerror(code)):
+                run(env, NEWER)
+            assert any((env.state / d / "SAVE.SAV").is_file() for d in ("work", "work.old"))
+        else:  # the file system cannot do it for folders
+            run(env, NEWER)
+    assert (run(env, NEWER).work / "SAVE.SAV").read_bytes() == b"mine"
+
+
+@pytest.fixture
+def unsynced(env, monkeypatch):
+    """fsync fails: unsynced(folder) for that folder, unsynced() for everything."""
+    def start(folder=None):
+        def fail(fd):
+            if folder is None or os.fstat(fd).st_ino == folder.stat().st_ino:
+                raise OSError(errno.EBADF, os.strerror(errno.EBADF))
+        monkeypatch.setattr(os, "fsync", fail)
+    if os.name == "nt":
+        pytest.skip("folders are not synced")
+    return start
+
+
+def test_first_launch_syncs_nothing(env, unsynced):
+    unsynced()
+    assert run(env).work == env.state / "work"
+
+
+def test_old_work_is_kept_until_the_swap_is_on_the_disk(env, unsynced, monkeypatch):
+    put(run(env).work / "SAVE.SAV", b"mine")
+    with monkeypatch.context() as m:
+        real = os.fsync
+        unsynced(env.state)
+        p = run(env, NEWER)
+        put(p.work / "SAVE.SAV", b"later")
+        for _ in range(3):  # no launch is refused, and the old copy never replaces the newer one
+            assert run(env, NEWER) == p and (p.work / "SAVE.SAV").read_bytes() == b"later"
+            assert (env.state / "work.old" / "SAVE.SAV").read_bytes() == b"mine"
+        with pytest.raises(CannotPrepare) as e:  # a rebuild needs the name
+            run(env, replace(GAME, manifest_version=3))
+        assert str(env.state / "work.old") in str(e.value) and os.strerror(errno.EBADF) in str(e.value)
+        assert run(env, NEWER) == p and (p.work / "SAVE.SAV").read_bytes() == b"later"
+        m.setattr(os, "fsync", real)
+        work = run(env, replace(GAME, manifest_version=3)).work
+    assert (work / "SAVE.SAV").read_bytes() == b"later" and not (env.state / "work.old").exists()
+
+
+def test_killed_before_the_old_work_is_deleted(env, unsynced, monkeypatch):
+    work = run(env).work
+    put(env.state / "work.old" / "SAVE.SAV", b"mine")
+    with monkeypatch.context() as m:
+        real = os.fsync
+        unsynced(env.state)
+        assert run(env).work == work and (env.state / "work.old" / "SAVE.SAV").exists()
+        synced = []
+        m.setattr(os, "fsync", lambda fd: (real(fd), synced.append(os.fstat(fd).st_ino)))
+        run(env)
+    assert synced == [env.state.stat().st_ino] and not (env.state / "work.old").exists()
+
+
 # the innoextract step
 
 @pytest.fixture
@@ -591,7 +685,7 @@ def installer(env, monkeypatch, tmp_path):
     env.game = replace(GAME, inputs=[
         FOLDER, InputForm("gog-installer", "GOG installer", [FileCheck("setup_demo.exe", 9, sha(b"installer")),
                                                              FileCheck("setup_demo-1.bin", 4)],
-                          [{"innoextract": "setup_demo.exe", "subdir": "app"}])])
+                          [{"innoextract": "setup_demo.exe"}])])
     env.log = tmp_path / "innoextract.log"
 
     def tool(code):
@@ -621,7 +715,7 @@ def test_innoextract_command(installer):
     assert run(installer, installer.game) == p
 
 
-@pytest.mark.parametrize("step", [{}, {"subdir": "app"}, {"subdir": "nowhere"}])
+@pytest.mark.parametrize("step", [{}, {"subdir": "app"}])
 @pytest.mark.parametrize("folder", ["app", "."])
 def test_innoextract_finds_the_folder_of_the_game(installer, folder, step):
     installer.tool(unpack(folder) + "mkdir -p app tmp; echo x > app/readme.txt; echo x > tmp/x")
@@ -639,6 +733,21 @@ def test_innoextract_subdir_goes_first(installer):
     installer.tool(unpack("app/inner") + "echo x > app/inner/EXTRA;" + unpack("app"))
     form = replace(installer.game.inputs[1], assemble=[{"innoextract": "setup_demo.exe", "subdir": "app/inner"}])
     assert "EXTRA" in contents(run(installer, replace(installer.game, inputs=[FOLDER, form])).work)
+
+
+def test_innoextract_subdir_that_is_missing_is_refused(installer):
+    installer.tool(unpack("app"))
+    form = replace(installer.game.inputs[1], assemble=[{"innoextract": "setup_demo.exe", "subdir": "nowhere"}])
+    with pytest.raises(CannotPrepare, match="setup_demo.exe.*nowhere"):
+        run(installer, replace(installer.game, inputs=[FOLDER, form]))
+    assert os.listdir(installer.state) == []
+
+
+def test_innoextract_warnings_are_logged(installer):
+    installer.tool(unpack("app") + "echo 'Warning: odd header' >&2; echo second")
+    lines = []
+    prepare(installer.game, installer.game_dir, installer.res, lines.append)
+    assert "innoextract: Warning: odd header" in lines and "innoextract: second" in lines
 
 
 def test_innoextract_uses_manifest_spelling(installer):

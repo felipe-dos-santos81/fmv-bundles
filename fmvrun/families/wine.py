@@ -38,15 +38,28 @@ def _run(argv, env, **options):
         raise GameNotStarted(f"Wine could not be started:\n{argv[0]}\n\n{e}") from e
 
 
+def check_state(state: Path) -> None:
+    """Refuse a state folder that links to another setup's, which has its own prefix and saves."""
+    real = os.path.realpath(state)
+    if not real.endswith(" (fmv-bundles)"):
+        raise GameNotStarted(f"This folder was not made by this package. It was not changed:\n{real}")
+
+
 def _delete_bottle(bottle, env, wineserver):
-    state = bottle.parent.resolve()
-    if not state.name.endswith(" (fmv-bundles)"):  # it can be the prefix of another Wine setup, with saves
-        raise GameNotStarted(f"This Wine prefix was not made by this package. It was not changed:\n"
-                             f"{state / bottle.name}")
+    check_state(bottle.parent)
     if bottle.is_dir() and not bottle.is_symlink():
+        ready = bottle / ".fmv-ready"
         # what still runs in it would write into the new one; the status is 1 when nothing runs
-        _run([wineserver, "-k"], env, stdout=subprocess.DEVNULL)
-        (bottle / ".fmv-ready").unlink(missing_ok=True)  # first, in case the deletion is cut short
+        if not ready.exists():  # only a setup that was cut short can run
+            _run([wineserver, "-k"], env, stdout=subprocess.DEVNULL)
+        else:
+            status = _run([wineserver, "-k0"], env, stdout=subprocess.DEVNULL)  # asks, and ends nothing
+            if status == 0:
+                raise GameNotStarted("The game is still running. Close it, then start it again.\n\n"
+                                     "If you cannot see it, restart the computer.")
+            if status != 1:  # it did not answer
+                raise GameNotStarted(f"Wine could not be started:\n{wineserver}\n\nIt ended with status {status}.")
+        ready.unlink(missing_ok=True)  # first, in case the deletion is cut short
     _remove(bottle)
 
 

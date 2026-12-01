@@ -32,6 +32,14 @@ def test_state_dir_linux_default(monkeypatch, home):
     assert paths.state_dir("G") == home / ".local/share/G"
 
 
+@pytest.mark.parametrize("value", [None, ""])
+def test_state_dir_windows_default(monkeypatch, home, value):
+    monkeypatch.delenv("LOCALAPPDATA") if value is None else monkeypatch.setenv("LOCALAPPDATA", value)
+    monkeypatch.setattr(paths, "system", lambda: "windows")
+    monkeypatch.setattr(paths.Path, "home", lambda: home)
+    assert paths.state_dir("G") == home / "AppData/Local/G"
+
+
 @pytest.mark.parametrize("value", ["", ".", "data", "~/data"])
 def test_relative_xdg_data_home_is_ignored(monkeypatch, home, value):
     monkeypatch.setenv("XDG_DATA_HOME", value)
@@ -183,6 +191,14 @@ def test_next_dialog_program_when_one_does_not_start(dialog_programs, tmp_path):
     make("xmessage", "exit 0")
     dialog.alert("T", "m")
     assert calls() == ["xmessage m"]
+
+
+@pytest.mark.parametrize("program, options", [("xmessage", ""), ("notify-send", "--urgency=critical T ")])
+def test_text_that_looks_like_an_option(dialog_programs, program, options):
+    make, calls = dialog_programs
+    make(program, "exit 0")
+    dialog.alert("T", "-x: no such file")
+    assert calls() == [f"{program} {options} -x: no such file"]  # with a space in front
 
 
 @pytest.mark.parametrize("others", [[], ["zenity", "kdialog", "xmessage"]])

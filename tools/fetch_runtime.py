@@ -3,11 +3,13 @@ import hashlib
 import http.client
 import json
 import os
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -21,25 +23,30 @@ def _download(url, file):
         while chunk := response.read(1 << 20):
             digest.update(chunk)
             out.write(chunk)
+        expected = response.headers.get("Content-Length")
+        if expected and out.tell() < int(expected):  # read(size) does not report a connection that was cut
+            raise OSError(f"only {out.tell()} of {expected} bytes came")
     return digest.hexdigest()
 
 
+def _final(error):
+    """Whether the server refused the request itself."""
+    return isinstance(error, urllib.error.HTTPError) and 400 <= error.code < 500 and error.code not in (408, 429)
+
+
 def download(url, sha256, file):
-    mismatches = 0
-    for pause in (5, 20, 60, None):
+    for pause in (5, 10, 25, 50, 90, None):  # a runner had no network for longer than 85 seconds
         try:
             got = _download(url, file)
         except (OSError, http.client.HTTPException) as e:
-            if pause is None:
-                raise
             problem = f"{type(e).__name__}: {e}"
+            if pause is None or _final(e):
+                print(f"{url}: {problem}", file=sys.stderr)
+                raise
         else:
-            if got == sha256:
-                return
-            problem = f"the SHA-256 is {got}, not {sha256}"
-            mismatches += 1  # a cut connection can look like one
-            if mismatches == 2 or pause is None:
-                sys.exit(f"{url}: {problem}")
+            if got != sha256:
+                sys.exit(f"{url}: the SHA-256 is {got}, not {sha256}")
+            return
         print(f"{url}: {problem}; trying again in {pause} seconds", file=sys.stderr)
         time.sleep(pause)
 
@@ -52,8 +59,11 @@ def unpack_tar(archive, folder, root):
 def unpack_zip(archive, folder, root):
     with zipfile.ZipFile(archive) as z:
         for info in z.infolist():
+            mode = info.external_attr >> 16  # extract ignores it; 0 if the archive has none
+            if stat.S_ISLNK(mode):
+                sys.exit(f"{info.filename} in the archive is a symbolic link")
             path = z.extract(info, folder)
-            mode = info.external_attr >> 16 & 0o777  # extract ignores it; 0 if the archive has none
+            mode &= 0o777
             if mode and os.name == "posix" and not info.is_dir():
                 os.chmod(path, mode | 0o600)
 

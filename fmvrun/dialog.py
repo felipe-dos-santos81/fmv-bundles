@@ -30,10 +30,11 @@ def _show(title, message):
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, message, title, 0x10)
     else:
+        text = f" {message}" if message.startswith("-") else message  # these two would take it for an option
         for cmd in (["zenity", "--error", "--no-markup", "--title", title, "--text", message],
                     ["kdialog", "--error", message, "--title", title],
-                    ["xmessage", message],
-                    ["notify-send", "--urgency=critical", title, message]):
+                    ["xmessage", text],
+                    ["notify-send", "--urgency=critical", title, text]):
             if shutil.which(cmd[0]) and _shown(cmd):
                 return
 

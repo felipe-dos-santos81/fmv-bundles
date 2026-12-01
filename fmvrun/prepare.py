@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -8,7 +9,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -103,6 +104,22 @@ def _copy(src, dst):
     _remove(dst)  # it may be a link
     shutil.copyfile(src, dst)
     dst.chmod(src.stat().st_mode & 0o777 | stat.S_IRUSR | stat.S_IWUSR)
+
+
+def _sync(path):
+    """Have the system write a file or the names in a folder to the disk now."""
+    if path.is_file():
+        with path.open("r+b") as f:
+            os.fsync(f.fileno())
+    elif os.name != "nt":  # Windows cannot open a folder
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        except OSError as e:
+            if e.errno not in (errno.EINVAL, errno.ENOTSUP):  # some file systems cannot do it for folders
+                raise
+        finally:
+            os.close(fd)
 
 
 def _link_or_copy(src, dst):
@@ -267,6 +284,10 @@ def _innoextract(game, step, found, work, res, progress):
         if status:
             last = "\n".join(output.splitlines()[-10:])
             raise CannotPrepare(work, f"{setup.name} could not be unpacked (status {status}).\n\n{last}")
+        for line in output.splitlines():  # -s leaves only warnings
+            progress(f"innoextract: {line}")
+        if "subdir" in step and not inside(Path(folder), step["subdir"]).is_dir():
+            raise CannotPrepare(work, f"{setup.name} did not unpack to a folder {step['subdir']}.")
         # GOG's installers have the game either in app or at the top, with other folders beside it
         places = [place for sub in dict.fromkeys((step.get("subdir", "app"), "app", "."))
                   if (place := inside(Path(folder), sub)).is_dir()]
@@ -333,16 +354,34 @@ def _keep_writable(old, new, patterns, patched):
     for rel in list(_writable(new, patterns)):
         if rel.lower() in replaced:
             (new / rel).unlink()
+    folders = set()
     for rel in kept:
         folder = _existing(new, PurePosixPath(rel).parts[:-1])
         folder.mkdir(parents=True, exist_ok=True)
-        _copy(old / rel, folder / PurePosixPath(rel).name)
+        file = folder / PurePosixPath(rel).name
+        _copy(old / rel, file)
+        _sync(file)  # the old one is deleted soon
+        folders.update(p for p in file.parents if p.is_relative_to(new))
+    for folder in folders:
+        _sync(folder)
+
+
+def _delete_old(state):
+    """Delete work.old, when it is sure that the work that replaced it is on the disk."""
+    old = state / "work.old"
+    if os.path.lexists(old):
+        _sync(state)
+        _remove(old)
 
 
 def _build(game, found, state, res, progress):
     try:
         _remove(state / "work.tmp")
-        _remove(state / "work.old")
+        try:
+            _delete_old(state)
+        except OSError as e:
+            raise CannotPrepare(state, "The copy before the last one could not be deleted. If the game works, delete "
+                                       f"it yourself and start again:\n{state / 'work.old'}\n\n{e}") from e
         _fill_and_swap(game, found, state, res, progress)
     except Exception:
         _try_remove(state / "work.tmp")  # it can fill the disk
@@ -368,15 +407,17 @@ def _fill_and_swap(game, found, state, res, progress):
     if work.is_dir():
         work.rename(old)
     new.rename(work)
-    _try_remove(old)
+    with suppress(OSError):  # a later launch tries again
+        _delete_old(state)
 
 
 def _recover(state):
     """Clean up after a prepare that was killed."""
     work, old = state / "work", state / "work.old"
     _try_remove(state / "work.tmp")
-    if work.exists():
-        _try_remove(old)
+    if work.exists():  # complete, and newer than work.old
+        with suppress(OSError):  # a later launch tries again
+            _delete_old(state)
     elif old.exists():
         (state / "prepared.json").unlink(missing_ok=True)  # a failed deletion may have left only a part of it
         old.rename(work)
