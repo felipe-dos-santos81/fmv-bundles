@@ -3,6 +3,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import contextmanager
 from dataclasses import MISSING, dataclass, field, fields
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -52,6 +53,7 @@ class Found:
     root: Path
     discs: dict[str, Path]  # volume label -> image or folder
     image_sizes: dict[str, int] = field(default_factory=dict)  # every file that the images consist of
+    patched: tuple[str, ...] = ()  # paths in the working copy that patch scripts open
 
 
 class NoGameFound(Exception):
@@ -205,7 +207,7 @@ class _Images:
     """The disc images in the folders that are searched; each is opened once."""
 
     def __init__(self):
-        self._discs, self.unread = {}, []
+        self._discs, self.unread = {}, []  # unread: what could not be read, for the player
 
     def in_folder(self, folder, listings):
         if folder not in self._discs:
@@ -222,6 +224,14 @@ class _Images:
                 if path not in used and not resolve(folder, f"{path.stem}.cue", listings) and is_track(path):
                     self.unread.append(f"{path.name}: its .cue file is missing")
         return self._discs[folder]
+
+    @contextmanager
+    def skipping(self, path):
+        """One place that cannot be read does not end the search."""
+        try:
+            yield
+        except OSError as e:
+            self.unread.append(f"{path.name}: {e.strerror or e}")
 
     def close(self):
         for disc in (d for discs in self._discs.values() for d in discs):
@@ -245,25 +255,38 @@ def _in_image(disc, path):
 
 def _locate_discs(form, root, listings, images, hashes, progress):
     tried = {}  # label -> [(path, Disc or None, its pairs of check and item, those that differ)], the best first
+    folders = []
+    for folder in _folders(root, listings):
+        with images.skipping(folder):
+            _names(folder, listings)
+            folders.append(folder)
     for label in {check.disc: None for check in form.identify}:
         checks = [check for check in form.identify if check.disc == label]
         places = [(root, None)]
         if label is not None:
-            places = [(disc.path, disc) for disc in images.in_folder(root, listings) if disc.label == label]
-            places += [(folder, None) for folder in (root, *_folders(root, listings))]
+            places = [(disc.path, disc) for folder in (root, *folders) for disc in images.in_folder(folder, listings)
+                      if disc.label == label]
+            places += [(folder, None) for folder in (root, *folders)]
         tried[label] = []
         for path, disc in places:
-            pairs = [(c, _in_image(disc, c.path) if disc else None if form.images_only and label is not None
-                      else _in_folder(path, c.path, listings)) for c in checks]
-            tried[label].append((path, disc, pairs, _differences(pairs)))
+            with images.skipping(path):
+                pairs = [(c, _in_image(disc, c.path) if disc else None if form.images_only and label is not None
+                          else _in_folder(path, c.path, listings)) for c in checks]
+                tried[label].append((path, disc, pairs, _differences(pairs)))
         tried[label].sort(key=lambda t: (len(t[3]), sum(item is None for _, item in t[2])))
+    if not all(tried.values()):
+        return [None] * len(form.identify), {}, {}
     located, discs, sizes = {}, {}, {}
     verify = hashes and not any(places[0][3] for places in tried.values())  # no disc is missing
     for label, places in tried.items():
         same = [place for place in places if not place[3]]
         best = places[0]
         if verify and len(same) > 1:
-            best = next((p for p in same if not any(_hash_differs(c, i, progress) for c, i in p[2])), best)
+            for place in same:
+                with images.skipping(place[0]):
+                    if not any(_hash_differs(check, item, progress) for check, item in place[2]):
+                        best = place
+                        break
         path, disc, pairs, _ = best
         located |= {id(check): item for check, item in pairs}
         if label is not None:
@@ -361,7 +384,7 @@ _REASONS = {
 
 
 def message_for(err: Exception, game: Game) -> str:
-    unread = "\n\nImages that could not be read:\n" + "\n".join(err.unread) if getattr(err, "unread", ()) else ""
+    unread = "\n\nImages and folders that could not be read:\n" + "\n".join(err.unread) if getattr(err, "unread", ()) else ""
     if isinstance(err, NoGameFound):
         labels = "; ".join(form.label for form in game.inputs)
         return (f"No files of {game.name} were found in:\n{err.game_dir}\n\n"

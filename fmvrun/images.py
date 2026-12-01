@@ -3,6 +3,7 @@ import io
 import re
 import shutil
 import struct
+from collections import deque
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
@@ -13,6 +14,10 @@ BLOCK = 2048
 CHUNK = 1 << 20
 MODES = {"MODE1/2048": (2048, 0), "MODE1/2352": (2352, 16), "MODE2/2352": (2352, 24)}  # sector size, start of the data
 FOLDER, ASSOCIATED, CONTINUES = 0x02, 0x04, 0x80  # flags of a directory entry
+# a broken or hostile image must not cost much work or memory; Ripper's discs have up to 712 files
+MAX_DESCRIPTORS, MAX_FOLDER_BYTES, MAX_PATH = 64, 4 << 20, 255
+UNSAFE = re.compile(r'.*[\x00-\x1f/\\:*?"<>|].*|(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[1-9¹²³])\s*(\..*)?',
+                    re.I | re.S)  # it leads out of a folder, or Windows cannot write it
 
 
 class BadImage(OSError):
@@ -81,15 +86,17 @@ def _track(cue):
     name = mode = None
     # shortcut: the file system's addresses are taken to start at this track; that fails after an audio track
     # whose sectors they count
-    for line in text.splitlines():
-        if m := re.match(r'\s*FILE\s+(?:"([^"]*)"|(.*?))\s+\S+\s*$', line, re.I):
-            name = m[2] if m[1] is None else m[1]
+    for line in map(str.strip, text.splitlines()):
+        if re.match(r"FILE\s", line, re.I):
+            rest = line[5:].strip()
+            name = rest[1:].partition('"')[0] if rest.startswith('"') else rest.rsplit(None, 1)[0]
             sector = position = width = 0
-        elif m := re.match(r"\s*TRACK\s+\d+\s+(\S+)", line, re.I):
+        elif m := re.match(r"TRACK\s+\d+\s+(\S+)", line, re.I):
             mode = m[1].upper()
             if mode not in MODES and mode not in ("AUDIO", "CDG"):
-                raise BadImage(f"{cue.name}: tracks of the type {mode} are not supported")
-        elif (m := re.match(r"\s*INDEX\s+(\d+)\s+(\d+):(\d+):(\d+)", line, re.I)) and name is not None and mode:
+                raise BadImage(f"tracks of the type {mode[:20]} are not supported")
+        elif ((m := re.match(r"INDEX\s+(\d{1,2})\s+(\d{1,3}):(\d{1,2}):(\d{1,2})(?!\d)", line, re.I))
+              and name is not None and mode):
             number, minutes, seconds, frames = map(int, m.groups())
             now = (minutes * 60 + seconds) * 75 + frames
             current, offset = MODES.get(mode, (2352, 0))
@@ -97,18 +104,17 @@ def _track(cue):
             sector, width = now, current
             if mode in MODES and number == 1:
                 return _named(cue, name), position, current, offset
-    raise BadImage(f"{cue.name}: there is no data track")
+    raise BadImage("there is no data track")
 
 
 def _named(cue, name):
     name = name.replace("\\", "/")
-    try:
-        check_path(name, cue.name)
-    except ValueError as e:
-        raise BadImage(str(e)) from e
+    if len(name) > MAX_PATH or re.search(r"[\x00-\x1f]", name):
+        raise BadImage("the file name in it is not valid")
+    check_path(name, "FILE")
     path = resolve(cue.parent, name) or cue.parent / name
     if not path.is_file():
-        raise BadImage(f"{cue.name}: {name} is missing")
+        raise BadImage(f"{name} is missing")
     return path
 
 
@@ -124,11 +130,9 @@ def is_track(path: Path) -> bool:
 
 
 def _name(raw):
-    """The name without ';1'. It is untrusted: it must not lead out of a folder, on any system."""
+    """The name without ';1'; None if it is unsafe."""
     name = re.sub(r";\d*$", "", raw.decode("latin-1")).rstrip(" .")  # Windows drops these at the end
-    if not name or re.search(r"[\x00-\x1f/\\:]", name):
-        raise BadImage(f"unsafe file name {name!r}")
-    return name
+    return name if name and not UNSAFE.fullmatch(name) else None
 
 
 def _number(data, at):
@@ -139,18 +143,21 @@ class Disc:
     def __init__(self, path: Path):
         self.path = path
         self.sources = [path]  # the files that the image consists of
-        track = _track(path) if path.suffix.lower() == ".cue" else None
-        if track:
-            self.sources.append(track[0])
-        self._file = self.sources[-1].open("rb")
+        self._file = None
+        self._entries = {}  # lower-case name -> (name, [(start, size)])
         try:
+            if path.is_dir():
+                raise BadImage("this is a folder, not an image")
+            track = _track(path) if path.suffix.lower() == ".cue" else None
+            if track:
+                self.sources.append(track[0])
+            self._file = self.sources[-1].open("rb")
             self._stream = _Sectors(self._file, *track[1:]) if track else self._file
             self._end = self._stream.seek(0, io.SEEK_END)
-            self._entries = {}  # lower-case name -> (name, [(start, size)])
             self._read_index()
-        except OSError as e:
+        except Exception as e:  # whatever is wrong with one image must not stop the search for others
             self.close()
-            raise BadImage(f"{path.name}: {e}") from e
+            raise BadImage(f"{path.name}: {getattr(e, 'strerror', None) or e}") from e
 
     def _read(self, start, size):
         self._stream.seek(start)
@@ -161,7 +168,7 @@ class Disc:
 
     def _volume(self):
         """The primary volume descriptor."""
-        for start in range(16 * BLOCK, self._end, BLOCK):
+        for start in range(16 * BLOCK, min(self._end, (16 + MAX_DESCRIPTORS) * BLOCK), BLOCK):
             descriptor = self._read(start, BLOCK)
             if descriptor[1:6] != b"CD001" or descriptor[0] == 255:
                 break
@@ -175,12 +182,15 @@ class Disc:
         block = struct.unpack_from("<H", volume, 128)[0]
         if block not in (512, 1024, 2048):
             raise BadImage(f"blocks of {block} bytes")
-        todo, seen = [(_number(volume, 158), _number(volume, 166), "")], set()
+        todo, seen, total = deque([(_number(volume, 158), _number(volume, 166), "")]), set(), 0
         while todo:
-            start, size, prefix = todo.pop()
+            start, size, prefix = todo.popleft()
             if start in seen:
-                raise BadImage("its folders form a loop")
+                continue
             seen.add(start)
+            total += size
+            if total > MAX_FOLDER_BYTES:
+                raise BadImage("its folders are too large")
             data = self._read(start * block, size)
             joined = continued = None  # the extents of the file before, and its name if it has more
             at = 0
@@ -196,7 +206,12 @@ class Disc:
                 flags, raw = entry[25], entry[33:33 + entry[32]]
                 if raw in (b"\0", b"\1") or flags & ASSOCIATED:  # ".", ".." and a Mac resource fork
                     continue
-                name = prefix + _name(raw)
+                name = _name(raw)
+                if name is None:
+                    continue
+                name = prefix + name
+                if len(name) > MAX_PATH:
+                    raise BadImage("a path in it is too long")
                 first = _number(entry, 2) + entry[1]  # after the extended attributes
                 if flags & FOLDER:
                     todo.append((first, _number(entry, 10), name + "/"))
@@ -208,7 +223,8 @@ class Disc:
                 continued = raw if flags & CONTINUES else None
 
     def close(self) -> None:
-        self._file.close()
+        if self._file:
+            self._file.close()
 
     def files(self) -> Iterator[tuple[str, int]]:
         """Name and size of every file, spelled as on the disc, without ';1'."""

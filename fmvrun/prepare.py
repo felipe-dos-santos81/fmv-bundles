@@ -180,20 +180,28 @@ def run_patch(script: Path, folder: Path, files: dict[str, str]) -> None:
 STEPS: dict[str, Callable[[dict, Found, Path, Path, Callable[[str], None]], None]] = {}
 
 
+def _refuse_folder(work, target):
+    if target.is_dir():
+        raise CannotPrepare(work, f"A file cannot replace the folder {target}.")
+
+
 def _from_disc(step, found, work, res, progress):
     label, path, target = step["from_disc"], step["path"], inside(work, step["to"])
     disc = found.discs.get(label)
     if disc is None:
         raise CannotPrepare(work, f"There is no disc {label}.")
-    prefix = f"{path}/" if path else ""
-    names = {check.path[len(prefix):].lower(): check.path[len(prefix):] for check in found.form.identify
-             if check.disc == label and check.path.lower().startswith(prefix.lower())}
+    prefix, inner = f"{path}/" if path else "", "" if step["to"] == "." else f"{step['to']}/"
+    names = {p[len(inner):].lower(): p[len(inner):] for p in found.patched if p.lower().startswith(inner.lower())}
+    for check in found.form.identify:
+        if check.disc == label and check.path.lower().startswith(prefix.lower()):
+            names.setdefault(check.path[len(prefix):].lower(), check.path[len(prefix):])
     skip = step.get("skip", [])
     if disc.is_dir():
         source = resolve(disc, path) if path else disc
         if source and source.is_dir():
             link_tree(source, target, (), names, skip)  # _fill_and_swap makes what is writable real
         elif source:
+            _refuse_folder(work, target)
             target.parent.mkdir(parents=True, exist_ok=True)
             _remove(target)
             _link_or_copy(source.absolute(), target)
@@ -202,6 +210,7 @@ def _from_disc(step, found, work, res, progress):
         return
     with closing(Disc(disc)) as image:
         if image.size(path) is not None:
+            _refuse_folder(work, target)
             progress(f"Copying {path}")
             image.copy(path, target)
         elif any(name.lower().startswith(prefix.lower()) for name, _ in image.files()):
@@ -347,7 +356,7 @@ def _fill_and_swap(game, found, state, res, progress):
     if found.form.form == "folder":
         link_tree(found.root, new, _copied(game), _spelling(game, found.form))
     for step in found.form.assemble:
-        _run_step(game, step, found, new, res, progress)
+        _run_step(game, step, replace(found, patched=tuple(_patched(game))), new, res, progress)
     for patch in game.patches:
         run_patch(res / "fixes" / patch["script"], inside(new, patch["dir"]), patch["files"])
     for rel in list(_writable(new, _copied(game))):

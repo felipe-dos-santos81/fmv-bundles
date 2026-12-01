@@ -44,7 +44,7 @@ A disc is recognized by its volume label and its listed files, never by the name
 - An `.iso`, or a `.cue` with its `.bin` (`MODE1/2048`, `MODE1/2352` or `MODE2/2352`; the first data track is used).
 - A folder that holds the files listed for that label: the game folder itself or a folder directly in it.
 
-Names are the ISO 9660 ones, without `;1`.
+Images lie in the game folder or in folders directly in it (`Disc 1/x.cue`). Names are the ISO 9660 ones, without `;1`. Files whose names are unsafe or that Windows cannot write (`CON`, `A?B`) are not seen.
 
 ## Assemble steps
 
@@ -57,7 +57,7 @@ Names are the ISO 9660 ones, without `;1`.
 | `to` | Where it goes in the working copy: the file itself, or the folder that gets the contents. `.` for the working copy itself |
 | `skip` | Optional. Patterns, as in `writable` but relative to `path`, of what is left out of a folder |
 
-Files get the spelling of `identify`, else the disc's. A folder adds to what earlier steps wrote and replaces nothing; a single file replaces. From an image the files are copied; from a disc given as a folder they are linked, and copied if `writable` names them.
+Files get the spelling of `patches`, else of `identify`, else the disc's; a single file gets that of `to`. A folder adds to what earlier steps wrote and replaces nothing. A single file replaces a file, never a folder. From an image the files are copied; from a disc given as a folder they are linked, and copied if `writable` names them.
 
 `{"innoextract": "<setup program>", "subdir": "<folder>"}` unpacks a GOG installer into the working copy.
 
