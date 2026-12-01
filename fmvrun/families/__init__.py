@@ -10,3 +10,7 @@ class Launch:
     cwd: Path
     before: list[Callable[[], None]]
     after: list[list[str]]
+
+
+class GameNotStarted(Exception):
+    pass

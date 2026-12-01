@@ -10,13 +10,13 @@ import time
 import traceback
 from pathlib import Path
 
-from fmvrun.dialog import alert
-from fmvrun.families import scummvm
+from fmvrun.dialog import alert, notify_preparing
+from fmvrun.families import GameNotStarted, scummvm, wine
 from fmvrun.game import NoGameFound, WrongEdition, load_game, message_for
 from fmvrun.paths import package_dir, resource_dir, system, translocated
 from fmvrun.prepare import CannotPrepare, PatchFailed, prepare
 
-FAMILIES = {"scummvm": scummvm}
+FAMILIES = {"scummvm": scummvm, "wine": wine}
 
 EARLY_EXIT_SECONDS = 10  # a game that fails later was running
 
@@ -25,10 +25,6 @@ macOS started this app from a temporary copy, so it cannot see the game folder b
 
 Run this in Terminal, with the path of the folder that you unpacked, and start the app again:
 xattr -dr com.apple.quarantine <folder>"""
-
-
-class GameNotStarted(Exception):
-    pass
 
 
 class _LenientStream(io.TextIOBase):
@@ -94,11 +90,12 @@ def _launch(p, launch):
     program = Path(launch.argv[0])
     if not program.is_file():
         raise GameNotStarted(f"The program that runs the game is missing:\n{program}\n\nUnpack the package again.")
+    log_path = p.state / f"{p.game.state_name}.log"
+    log_path.write_bytes(b"")  # the steps may append to it
     for step in launch.before:
         step()
     _reset_dll_directory()
-    log_path = p.state / f"{p.game.state_name}.log"
-    with log_path.open("wb", buffering=0) as log:
+    with log_path.open("ab", buffering=0) as log:
         def run(argv):
             return subprocess.run(argv, cwd=launch.cwd, env={**os.environ, **launch.env}, check=False,
                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT).returncode
@@ -138,8 +135,13 @@ def _run(argv):
         else:
             game = load_game(resource_dir() / "game.json")
             title = game.name
+
+            def progress(line):
+                _progress(line)
+                notify_preparing(title)
+
             with contextlib.redirect_stdout(sys.stderr):  # a patch script may print
-                p = prepare(game, package_dir() / "game", resource_dir(), _progress)
+                p = prepare(game, package_dir() / "game", resource_dir(), progress)
             launch = FAMILIES[game.family].command(p, resource_dir())
             if args.print_command:
                 print(json.dumps(launch.argv))

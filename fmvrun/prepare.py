@@ -220,6 +220,11 @@ def _writable(root, patterns) -> Iterator[str]:
                 yield rel
 
 
+def _copied(game):
+    """What is never linked. A Wine game writes into its own folder."""
+    return [*game.writable, *([game.family_config["dir"]] if game.family == "wine" else [])]
+
+
 def _make_real(path):
     if path.is_symlink() or path.stat().st_nlink > 1:
         with tempfile.TemporaryDirectory(dir=path.parent) as aside:
@@ -263,12 +268,12 @@ def _fill_and_swap(game, found, state, res, progress):
         names = {path.lower(): path for path in patched}  # the scripts open these exact names
         for check in found.form.identify:
             names.setdefault(check.path.lower(), check.path)
-        link_tree(found.root, new, game.writable, names)
+        link_tree(found.root, new, _copied(game), names)
     for step in found.form.assemble:
         _run_step(step, found, new, res, progress)
     for patch in game.patches:
         run_patch(res / "fixes" / patch["script"], inside(new, patch["dir"]), patch["files"])
-    for rel in list(_writable(new, game.writable)):
+    for rel in list(_writable(new, _copied(game))):
         _make_real(new / rel)
     if work.is_dir():
         _keep_writable(work, new, game.writable, patched)
@@ -292,7 +297,7 @@ def _recover(state):
 
 
 def _needs_copy(game, form):
-    return bool(game.patches or game.writable or form.assemble or form.form != "folder")
+    return bool(game.patches or _copied(game) or form.assemble or form.form != "folder")
 
 
 def _recorded(game, state):

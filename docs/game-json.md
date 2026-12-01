@@ -16,7 +16,7 @@ One file per game, read by `fmvrun/game.py`. Every field is required unless mark
 | `inputs` | Input forms the player may supply, tried in order |
 | `patches` | Patches applied to the working copy |
 | `writable` | Paths or patterns (`c/RIPPER/*.SAV`), relative to the working copy, that the game writes. Compared without case; `*` also matches `/`; a folder covers everything in it. They are copied, never linked, and kept when the working copy is rebuilt (patched files are not) |
-| `family_config` | Settings for the family's launcher. `scummvm`: `target` (ScummVM's game id) |
+| `family_config` | Settings for the family's launcher. `scummvm`: `target` (ScummVM's game id). `wine`: see below |
 
 ## Input form
 
@@ -65,3 +65,21 @@ Files get the spelling of `identify`, else the disc's. A folder adds to what ear
 | `script` | Script in the game's `fixes` folder |
 | `dir` | Folder to patch, relative to the working copy. `.` for the working copy itself |
 | `files` | Object: file name to the SHA-256 of its original |
+
+## `family_config` of a Wine game
+
+| Field | Meaning |
+|---|---|
+| `dir` | The game's folder in the working copy, and its name on `C:`. Always copied, never linked |
+| `exe` | The program, started in `C:\<dir>` |
+| `overrides` | Optional. `WINEDLLOVERRIDES` of the game. Those against Wine's own prompts (`mscoree,mshtml=;winemenubuilder.exe=`) are always added |
+| `reg` | Optional. Registry files in the game's `fixes` folder, imported once into a new prefix by the 64-bit `regedit`: write 32-bit classes under `HKEY_LOCAL_MACHINE\Software\Classes\Wow6432Node` |
+| `dlls` | Optional. Object: file in `shims` to its path in the working copy. Copied at every launch. `ddraw.dll` gets a `ddraw.ini` beside it: `fixes/ddraw.base.ini` (`families/wine`), overridden by the lines of the game's own `fixes/ddraw.ini`, if any |
+| `cd` | Optional. Folder of the working copy that becomes drive `D:` |
+| `cd_label` | Optional. Volume label of `D:` |
+| `wait_wineserver` | Optional. Wait at the end until Wine has closed |
+| `wow64cpu` | Optional. On macOS, put `shims/wow64cpu.dll` into the prefix |
+
+The prefix is `bottle` in the state folder. It is made at the first launch and is disposable: one that was not finished is deleted and made again. Saves and settings must lie in the working copy, under `writable`; what a game keeps in the prefix itself (`C:\users`, the registry) lasts only as long as the prefix. None of the six Wine games keeps its saves there.
+
+`families/wine/wsjrplay.reg` is the template for the games that use `wsjrplay.dll`: copy it to the game's `fixes` and replace `<dir>`.
