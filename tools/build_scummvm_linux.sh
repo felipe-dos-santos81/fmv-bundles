@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: build_scummvm_linux.sh <scummvm source tarball> <out dir>
+# Usage: build_scummvm_linux.sh <scummvm source tarball> <out dir> <url of the source, for SOURCES.txt>
 # Run it on Ubuntu 22.04 (glibc 2.35), with the packages that --packages prints.
 #
 # The program uses these libraries of the player's system; every other one goes into <out dir>/lib:
@@ -18,6 +18,7 @@ system='ld-linux.*|libc\.so\.6|libm\.so\.6|libstdc\+\+\.so\.6|libgcc_s\.so\.1|li
 fail() { echo "build_scummvm_linux: $*" >&2; exit 1; }
 
 tarball=$(realpath "$1")
+url=$3
 mkdir -p "$2"
 out=$(realpath "$2")
 [ -z "$(ls -A "$out")" ] || fail "$out is not empty"
@@ -60,13 +61,14 @@ bundle() {
         patchelf --set-rpath '$ORIGIN' "$out/lib/$name"
         package=$(dpkg -S "$file" | cut -d: -f1)
         cp "/usr/share/doc/$package/copyright" "$out/licenses/libraries/$package.txt"
-        dpkg-query -W -f '${source:Package} ${source:Version} (Ubuntu)\n' "$package" >>"$work/sources"
+        dpkg-query -W -f '${Package}: ${source:Package} ${source:Version} https://launchpad.net/ubuntu/+source/${source:Package}/${source:Version}\n' \
+            "$package" >>"$work/sources"
         bundle "$file"
     done
 }
 bundle "$out/scummvm.bin"
 patchelf --set-rpath '$ORIGIN/lib' "$out/scummvm.bin"
-{ basename "$tarball"; sort -u sources; } >"$out/licenses/SOURCES.txt"
+{ echo "$(basename "$url") $url"; sort -u sources; } >"$out/licenses/SOURCES.txt"
 # The copyright files of Ubuntu refer to these texts.
 grep -oh '/usr/share/common-licenses/[A-Za-z0-9.-]*[A-Za-z0-9]' "$out"/licenses/libraries/*.txt | sort -u |
     xargs -I{} cp {} "$out/licenses/libraries/"

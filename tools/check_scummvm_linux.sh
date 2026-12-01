@@ -41,4 +41,12 @@ if grep 'not found' <<<"$libraries"; then fail "missing libraries"; fi
 for library in "$out"/lib/*; do
     grep -qF "=> $library " <<<"$libraries" || fail "$(basename "$library") is not the one that is loaded"
 done
+sources=$(cat "$out/licenses/SOURCES.txt")
+grep -qx 'scummvm-2026\.4\.0\.tar\.xz https://[^ ]*/scummvm-2026\.4\.0\.tar\.xz' <<<"$sources" ||
+    fail "SOURCES.txt does not name the source of ScummVM"
+for library in "$out"/licenses/libraries/lib*.txt; do
+    package=$(basename "$library" .txt)
+    grep -qE "^$package: ([^ ]+) ([^ ]+) https://launchpad\.net/ubuntu/\+source/\1/\2$" <<<"$sources" ||
+        fail "SOURCES.txt does not name the source of $package"
+done
 echo "check_scummvm_linux: ok"
