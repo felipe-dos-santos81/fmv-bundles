@@ -11,10 +11,10 @@ import traceback
 from pathlib import Path
 
 from fmvrun.dialog import alert, notify_preparing
-from fmvrun.families import GameNotStarted, dosbox, scummvm, wine
+from fmvrun.families import GameNotStarted, dosbox, native, scummvm, wine
 from fmvrun.game import NoGameFound, WrongEdition, load_game, message_for
 from fmvrun.lock import Locked, locked
-from fmvrun.paths import package_dir, resource_dir, state_dir, translocated
+from fmvrun.paths import package_dir, resource_dir, state_dir, system, translocated
 from fmvrun.prepare import CannotPrepare, PatchFailed, prepare
 from fmvrun.programs import default_dll_directory, restore_library_path
 
@@ -106,7 +106,8 @@ def _prepare_and_launch(game, args):
     with contextlib.redirect_stdout(sys.stderr):  # a patch script may print
         p = prepare(game, package_dir() / "game", res, _progress,
                     (lambda: notify_preparing(game.name)) if launching else None)
-    launch = FAMILIES[game.family].command(p, res)
+    family = native if (game.family, system()) == ("wine", "windows") else FAMILIES[game.family]
+    launch = family.command(p, res)
     if args.print_command:
         print(json.dumps(launch.argv))
     elif launching:

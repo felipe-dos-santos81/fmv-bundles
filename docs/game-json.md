@@ -9,7 +9,7 @@ One file per game, read by `fmvrun/game.py`. Every field is required unless mark
 | `id` | Short name, as in `games/<id>` |
 | `name` | Name shown to the player |
 | `state_name` | Name of the folder that holds the player's settings, saves and working copy: `<Name> (fmv-bundles)`, unique |
-| `family` | `scummvm`, `dosbox`, `wine` or `native` |
+| `family` | `scummvm`, `dosbox` or `wine` |
 | `systems` | Systems the game is packaged for: `macos`, `linux`, `windows`. May be empty |
 | `edition` | The edition that works, shown when another one is refused |
 | `manifest_version` | Number. Raise it when the working copy must be rebuilt |
@@ -93,5 +93,7 @@ If the game has a `folder` form, the first of `subdir`, `app` and the top that p
 | `wow64cpu` | Optional. On macOS, put `shims/wow64cpu.dll` into the prefix |
 
 The prefix is `bottle` in the state folder. It is made at the first launch and is disposable: one that was not finished, or that was made from other registry files or another Wine, is deleted and made again. Saves and settings must lie in the working copy, under `writable`; what a game keeps in the prefix itself (`C:\users`, the registry) lasts only as long as the prefix. None of the six Wine games keeps its saves there.
+
+On Windows the program itself runs, in `work\<dir>`, without Wine: `dlls` (with `ddraw.ini`) are placed as above, and `overrides`, `reg`, `cd`, `cd_label`, `wait_wineserver` and `wow64cpu` are ignored. Nothing is written to the registry, and the package has no `.reg` files. `cd` gets no drive letter. See [windows-findings.md](windows-findings.md).
 
 `families/wine/wsjrplay.reg` is the template for the games that use `wsjrplay.dll`: copy it to the game's `fixes` and replace `<dir>`.
