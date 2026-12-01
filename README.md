@@ -18,10 +18,10 @@ Packages that start old FMV adventure games in a window on a modern computer. Ea
 | The 11th Hour | `11h` | ScummVM | released (v0.1.0) |
 | The Beast Within: A Gabriel Knight Mystery (Gabriel Knight 2) | `gk2` | ScummVM | released (v0.1.0) |
 | Ripper | `ripper` | DOSBox | not released yet: the patch files are not added |
-| Crime Patrol | `crimepatrol` | Wine (macOS, Linux) | packaged, not tested yet |
-| Who Shot Johnny Rock? | `johnnyrock` | Wine (macOS, Linux) | packaged, not tested yet |
-| Mad Dog McCree | `maddog` | Wine (macOS, Linux) | packaged, not tested yet |
-| Mad Dog II: The Lost Gold | `maddog2` | Wine (macOS, Linux) | packaged, not tested yet |
+| Crime Patrol | `crimepatrol` | Wine (macOS, Linux) | released (v0.2.0), not tested yet |
+| Who Shot Johnny Rock? | `johnnyrock` | Wine (macOS, Linux) | released (v0.2.0), not tested yet |
+| Mad Dog McCree | `maddog` | Wine (macOS, Linux) | released (v0.2.0), not tested yet |
+| Mad Dog II: The Lost Gold | `maddog2` | Wine (macOS, Linux) | released (v0.2.0), not tested yet |
 | The X-Files, Black Dahlia | | Wine | not released yet; planned, with no date |
 
 Each game has a `games/<id>/README.md` with the edition that works, how to supply your files, and its known limits.

@@ -432,6 +432,13 @@ def test_unreadable_listed_folder_is_named(game, folder, lock):
     assert "Movies/INTRO.AVI" in text and text.count(f"{folder / 'Movies'}: Permission denied") == 1
 
 
+def test_unreadable_listed_folder_does_not_hide_the_other_files(tmp_path, folder, lock):
+    game = load(tmp_path, lambda spec: spec["inputs"][0]["identify"].reverse())  # the unreadable one comes first
+    put_game(folder)
+    lock(folder / "Movies")
+    assert "Movies/INTRO.AVI" in refusal(game, folder, WrongEdition)
+
+
 def test_folder_that_cannot_be_searched_does_not_give_a_line_per_file(tmp_path, folder, lock):
     def more(spec):
         spec["inputs"][0]["identify"] += [{"path": f"Movies/{n}.AVI", "size": 1} for n in range(50)]

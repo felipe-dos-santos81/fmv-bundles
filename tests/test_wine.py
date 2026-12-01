@@ -181,6 +181,7 @@ def test_the_files_of_a_running_game_are_not_rebuilt(package, monkeypatch, answe
     monkeypatch.setenv("FAKE_K0", answer)
     assert main([]) == 4
     assert message in package.messages() and kept.exists()
+    assert ("output of -k0" in package.messages()) == (answer == "exit 2")  # what Wine said
     monkeypatch.delenv("FAKE_K0")
     run(package)
     assert not kept.exists()
