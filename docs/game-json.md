@@ -16,7 +16,7 @@ One file per game, read by `fmvrun/game.py`. Every field is required unless mark
 | `inputs` | Input forms the player may supply, tried in order |
 | `patches` | Patches applied to the working copy |
 | `writable` | Paths or patterns (`c/RIPPER/*.SAV`), relative to the working copy, that the game writes. Compared without case; `*` also matches `/`; a folder covers everything in it. They are copied, never linked, and kept when the working copy is rebuilt (patched files are not) |
-| `family_config` | Settings for the family's launcher. `scummvm`: `target` (ScummVM's game id) |
+| `family_config` | Settings for the family's launcher. `scummvm`: `target` (ScummVM's game id). `dosbox`: nothing; the settings are `fixes/dosbox.conf`, which mounts each disc as `<volume label>.cue`, and discs must be images |
 
 ## Input form
 
@@ -57,6 +57,8 @@ Names are the ISO 9660 ones, without `;1`.
 | `skip` | Optional. Patterns, as in `writable` but relative to `path`, of what is left out of a folder |
 
 Files get the spelling of `identify`, else the disc's. A folder adds to what earlier steps wrote and replaces nothing; a single file replaces. From an image the files are copied; from a disc given as a folder they are linked, and copied if `writable` names them.
+
+`{"from_fixes": "<file>", "to": "<path>"}` copies a file of the game's `fixes` folder into the working copy. It replaces.
 
 ## Patch
 

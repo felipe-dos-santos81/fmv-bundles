@@ -201,6 +201,15 @@ def _from_disc(step, found, work, res, progress):
 STEPS["from_disc"] = _from_disc
 
 
+def _from_fixes(step, found, work, res, progress):
+    target = inside(work, step["to"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _copy(inside(res / "fixes", step["from_fixes"]), target)
+
+
+STEPS["from_fixes"] = _from_fixes
+
+
 def _run_step(step, found, work, res, progress):
     handler = next((STEPS[key] for key in step if key in STEPS), None)
     if handler is None:
