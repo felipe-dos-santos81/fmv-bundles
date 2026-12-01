@@ -16,6 +16,7 @@ MODES = {"MODE1/2048": (2048, 0), "MODE1/2352": (2352, 16), "MODE2/2352": (2352,
 FOLDER, ASSOCIATED, CONTINUES = 0x02, 0x04, 0x80  # flags of a directory entry
 # a broken or hostile image must not cost much work or memory; Ripper's discs have up to 712 files
 MAX_DESCRIPTORS, MAX_FOLDER_BYTES, MAX_PATH = 64, 4 << 20, 255
+MAX_EXTRACTED = 16 << 30  # nearly twice a double-layer DVD (8.5 GB): files of a real disc can share sectors
 UNSAFE = re.compile(r'.*[\x00-\x1f/\\:*?"<>|].*|(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[1-9¹²³])\s*(\..*)?',
                     re.I | re.S)  # it leads out of a folder, or Windows cannot write it
 
@@ -99,6 +100,8 @@ def _track(cue):
               and name is not None and mode):
             number, minutes, seconds, frames = map(int, m.groups())
             now = (minutes * 60 + seconds) * 75 + frames
+            if now < sector:
+                raise BadImage("its indexes are not in order")
             current, offset = MODES.get(mode, (2352, 0))
             position += (now - sector) * (width or current)  # up to here, the sectors of the track before
             sector, width = now, current
@@ -275,11 +278,13 @@ class Disc:
         skip and names are relative to path.
         """
         prefix, skip, spell = f"{path}/" if path else "", list(skip), speller(names)
-        for name, _ in self.files():
-            rel = name[len(prefix):]
-            target = dest / spell(rel)
-            if name.lower().startswith(prefix.lower()) and not matches(rel, skip) and not target.exists(
-                    follow_symlinks=False):
+        wanted = {name: size for name, size in self.files()
+                  if name.lower().startswith(prefix.lower()) and not matches(name[len(prefix):], skip)}
+        if sum(wanted.values()) > MAX_EXTRACTED:
+            raise BadImage(f"{self.path.name}: its files are too large for a disc")
+        for name in wanted:
+            target = dest / spell(name[len(prefix):])
+            if not target.exists(follow_symlinks=False):
                 if progress:
                     progress(f"Copying {name}")
                 self.copy(name, target)

@@ -153,6 +153,10 @@ def test_cue_without_its_bin_names_it(tmp_path):
     (b"FILE \"\" BINARY\nTRACK 1 MODE1/2352\nINDEX 1 0:0:0", "relative"),
     (b"FILE x.bin BINARY\nTRACK 1 MODE1/2352\nINDEX 1 999:59:74", "data CD"),
     (b"FILE x.bin BINARY\nTRACK 1 MODE1/2352\nINDEX 1 0:0:100", "data track"),
+    (b"FILE x.bin BINARY\nTRACK 1 AUDIO\nINDEX 1 0:0:5\nTRACK 2 MODE1/2352\nINDEX 1 0:0:2\n"
+     b"FILE y.bin BINARY", "order"),
+    (b"FILE x.bin BINARY\nTRACK 1 MODE1/2048\nINDEX 0 50:0:0\nTRACK 2 MODE1/2352\nINDEX 0 49:0:0\n"
+     b"INDEX 1 0:0:0", "order"),  # the track would start before its file
 ])
 def test_bad_cue(tmp_path, text, reason):
     with pytest.raises(BadImage, match=f"x.cue.*{reason}"):
@@ -453,6 +457,18 @@ def test_extract_all(tmp_path):
     assert len(lines) == 3 and any("MOVIE.AVI" in line for line in lines)
     assert tree(tmp_path / "some") == ["EMPTY"]
     assert tree(tmp_path / "folder") == ["Movie.avi"]
+
+
+def test_extract_all_refuses_more_than_a_disc_holds(tmp_path, monkeypatch):
+    disc = Disc(put_iso(tmp_path / "x.iso"))
+    monkeypatch.setattr("fmvrun.images.MAX_EXTRACTED", len(MOVIE) + 4)
+    with pytest.raises(BadImage, match="x.iso.*too large"):
+        disc.extract_all(tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+    disc.extract_all(tmp_path / "out", skip=["readme.txt"])
+    disc.extract_all(tmp_path / "folder", path="data")
+    disc.close()
+    assert tree(tmp_path / "out") == ["DATA/MOVIE.AVI", "EMPTY"] and tree(tmp_path / "folder") == ["MOVIE.AVI"]
 
 
 def test_extract_never_writes_through_a_link(tmp_path):
