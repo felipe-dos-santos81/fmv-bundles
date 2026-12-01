@@ -239,9 +239,32 @@ def test_two_levels_are_not_searched(game, folder):
         find_input(game, folder)
 
 
-def test_matching_file_keeps_the_search_at_the_top(game, folder):
+def test_stray_file_at_the_top_does_not_hide_the_folder(game, folder):
     put(folder / "RESMAP.000", DATA)
     put_game(folder / "Demo")
+    assert find_input(game, folder).root == folder / "Demo"
+
+
+@pytest.mark.parametrize("top, root", [(DATA, "."), (b"X" * len(DATA), "Demo")])
+def test_the_folder_is_used_only_when_the_top_differs(tmp_path, folder, top, root):
+    game = load(tmp_path, lambda s: s["inputs"][0]["identify"].pop())  # only RESMAP.000
+    put(folder / "RESMAP.000", top)
+    put(folder / "Demo" / "RESMAP.000", DATA)
+    assert find_input(game, folder).root == folder / root
+
+
+def test_error_comes_from_the_level_that_matched_more(game, folder):
+    put(folder / "RESMAP.000", DATA)                         # top: one of two matches
+    put_game(folder / "Demo", resmap=b"X" * len(DATA))       # below: both sizes match, one hash differs
+    with pytest.raises(WrongEdition) as e:
+        find_input(game, folder)
+    assert (e.value.path, e.value.reason) == ("RESMAP.000", "hash")
+
+
+def test_stray_file_beside_two_folders_is_the_error(game, folder):
+    put(folder / "RESMAP.000", DATA)
+    put_game(folder / "A")
+    put(folder / "B" / "x", b"")
     with pytest.raises(WrongEdition) as e:
         find_input(game, folder)
     assert (e.value.path, e.value.reason) == ("Movies/INTRO.AVI", "missing")

@@ -183,6 +183,11 @@ def _locate(form, root, listings):
     return items, {}
 
 
+def _differences(pairs):
+    """(path, reason) of every file that is missing or has another size."""
+    return [(c.path, "size" if i else "missing") for c, i in pairs if not i or i.size != c.size]
+
+
 def _hash_differs(check, item, progress):
     if check.sha256 is None:
         return False
@@ -196,34 +201,29 @@ def find_input(game: Game, game_dir: Path, hashes: bool = True,
                progress: Callable[[str], None] | None = None) -> Found:
     listings = {}
 
-    def locate_all(folder):
-        return [(form, *_locate(form, folder, listings)) for form in game.inputs]
-
-    def any_present(located):
-        return any(item for _, items, _ in located for item in items)
-
-    root = game_dir
-    located = locate_all(root)
-    if not any_present(located):
+    def levels():
+        yield game_dir
         folders = [game_dir / name for names in _names(game_dir, listings).values() for name in names
                    if not name.startswith(".") and (game_dir / name).is_dir()]
         if len(folders) == 1:
-            root = folders[0]
-            located = locate_all(root)
-        if not any_present(located):
-            raise NoGameFound(game_dir)
+            yield folders[0]
 
     failures = []
-    for form, items, discs in located:
-        pairs = list(zip(form.identify, items))
-        wrong = [(c.path, "size" if i else "missing") for c, i in pairs if not i or i.size != c.size]
-        matched = len(pairs) - len(wrong)
-        if not wrong and hashes:
-            wrong = next(([(c.path, "hash")] for c, i in pairs if _hash_differs(c, i, progress)), [])
-        if not wrong:
-            return Found(form, root, discs)
-        present = sum(i is not None for i in items)
-        failures.append(((matched, present), wrong[0]))
+    for root in levels():
+        for form in game.inputs:
+            items, discs = _locate(form, root, listings)
+            pairs = list(zip(form.identify, items))
+            wrong = _differences(pairs)
+            matched = len(pairs) - len(wrong)
+            if not wrong and hashes:
+                wrong = next(([(c.path, "hash")] for c, i in pairs if _hash_differs(c, i, progress)), [])
+            if not wrong:
+                return Found(form, root, discs)
+            present = sum(i is not None for i in items)
+            if present:
+                failures.append(((matched, present), wrong[0]))
+    if not failures:
+        raise NoGameFound(game_dir)
     raise WrongEdition(game, *max(failures, key=lambda f: f[0])[1])
 
 
