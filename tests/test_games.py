@@ -49,3 +49,11 @@ def test_state_names():
     assert names and all(name.endswith(" (fmv-bundles)") for name in names)  # never a hand-made bundle's folder
     assert len({name.lower() for name in names}) == len(names)
     assert not set("".join(names)) & set('<>:"/\\|?*')  # not allowed on Windows
+
+
+@pytest.mark.parametrize("game_id", GAMES)
+def test_readme_has_sections_and_untested_status(game_id):
+    text = (FILES[0].parent.parent / game_id / "README.md").read_text(encoding="utf-8")
+    assert text.startswith("# ")  # build_package puts "How to start" after this title line
+    assert "\n## Your files\n" in text and "\n## Known limits\n" in text
+    assert "| macOS | Linux | Windows |\n|---|---|---|\n| untested | untested | untested |" in text
