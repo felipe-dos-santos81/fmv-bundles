@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from fmvrun.game import Found, Game, check_path, find_input, matches, resolve, speller, unchanged
+from fmvrun.images import Disc
 from fmvrun.paths import state_dir
 
 PLACEHOLDER = "put your game here.txt"
@@ -187,7 +188,6 @@ def _from_disc(step, found, work, res, progress):
         else:
             raise CannotPrepare(work, f"{path} is not on the disc {label}.")
         return
-    from fmvrun.images import Disc  # other input forms do without pycdlib
     with closing(Disc(disc)) as image:
         if image.size(path) is not None:
             progress(f"Copying {path}")

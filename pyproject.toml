@@ -6,10 +6,10 @@ build-backend = "setuptools.build_meta"
 name = "fmv-bundles"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["pillow", "pycdlib"]
+dependencies = ["pillow"]
 
 [project.optional-dependencies]
-dev = ["pytest", "pyinstaller"]
+dev = ["pytest", "pyinstaller", "pycdlib"]
 
 [tool.setuptools.packages.find]
 include = ["fmvrun*"]

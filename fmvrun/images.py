@@ -2,36 +2,21 @@
 import io
 import re
 import shutil
+import struct
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
-
-import pycdlib
-from pycdlib import dr
 
 from fmvrun.game import check_path, matches, resolve, speller
 
 BLOCK = 2048
 CHUNK = 1 << 20
 MODES = {"MODE1/2048": (2048, 0), "MODE1/2352": (2352, 16), "MODE2/2352": (2352, 24)}  # sector size, start of the data
-MULTI_EXTENT = 0x80
+FOLDER, ASSOCIATED, CONTINUES = 0x02, 0x04, 0x80  # flags of a directory entry
 
 
 class BadImage(OSError):
     pass
-
-
-class _Record(dr.DirectoryRecord):
-    """Accepts a big-endian extent that disagrees (Ripper's disc 4), and keeps the entry as it is on the disc:
-    pycdlib shortens the size when the image is truncated."""
-
-    def parse(self, vd, record, *args):
-        version = super().parse(vd, record[:6] + record[5:1:-1] + record[10:], *args)
-        self.size, self.continues = self.data_length, bool(self.file_flags & MULTI_EXTENT)
-        return version
-
-
-dr.DirectoryRecord = _Record  # pycdlib has no option for either
 
 
 class _Sectors(io.RawIOBase):
@@ -50,7 +35,7 @@ class _Sectors(io.RawIOBase):
         return True
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self._at = offset + {io.SEEK_SET: 0, io.SEEK_CUR: self._at, io.SEEK_END: self._end}[whence]
+        self._at = offset + {io.SEEK_SET: 0, io.SEEK_END: self._end}[whence]
         return self._at
 
     def readinto(self, buffer):
@@ -65,7 +50,7 @@ class _Sectors(io.RawIOBase):
 
 
 class _File(io.RawIOBase):
-    """A file in an image. Ends early if the image does."""
+    """A file in an image."""
 
     def __init__(self, stream, extents):
         self._stream, self._left = stream, [e for e in extents if e[1]]
@@ -138,13 +123,16 @@ def is_track(path: Path) -> bool:
         return False
 
 
-def _name(record):
+def _name(raw):
     """The name without ';1'. It is untrusted: it must not lead out of a folder, on any system."""
-    name = record.file_identifier().decode("latin-1")
-    name = re.sub(r";\d*$", "", name).rstrip(" .")  # Windows drops these at the end
+    name = re.sub(r";\d*$", "", raw.decode("latin-1")).rstrip(" .")  # Windows drops these at the end
     if not name or re.search(r"[\x00-\x1f/\\:]", name):
         raise BadImage(f"unsafe file name {name!r}")
     return name
+
+
+def _number(data, at):
+    return struct.unpack_from("<I", data, at)[0]  # the big-endian copy that follows it can be wrong
 
 
 class Disc:
@@ -157,36 +145,67 @@ class Disc:
         self._file = self.sources[-1].open("rb")
         try:
             self._stream = _Sectors(self._file, *track[1:]) if track else self._file
+            self._end = self._stream.seek(0, io.SEEK_END)
             self._entries = {}  # lower-case name -> (name, [(start, size)])
             self._read_index()
-        except Exception as e:  # pycdlib raises almost anything on a broken image
+        except OSError as e:
             self.close()
-            raise BadImage(f"{path.name} is not a disc image that can be read "
-                           f"({type(e).__name__}: {e})") from e
+            raise BadImage(f"{path.name}: {e}") from e
+
+    def _read(self, start, size):
+        self._stream.seek(start)
+        data = self._stream.read(size) if start + size <= self._end else b""
+        if len(data) < size:
+            raise BadImage("the image is incomplete")
+        return data
+
+    def _volume(self):
+        """The primary volume descriptor."""
+        for start in range(16 * BLOCK, self._end, BLOCK):
+            descriptor = self._read(start, BLOCK)
+            if descriptor[1:6] != b"CD001" or descriptor[0] == 255:
+                break
+            if descriptor[0] == 1:
+                return descriptor
+        raise BadImage("this is not an image of a data CD")
 
     def _read_index(self):
-        iso = pycdlib.PyCdlib()
-        iso.open_fp(self._stream)
-        self.label = iso.pvd.volume_identifier.decode("latin-1").rstrip(" \0")
-        block = iso.logical_block_size
-
-        def walk(folder, prefix):
-            before = None
-            for record in folder.children:
-                if record.is_dot() or record.is_dotdot() or record.is_associated_file():
+        volume = self._volume()
+        self.label = volume[40:72].decode("latin-1").rstrip(" \0")
+        block = struct.unpack_from("<H", volume, 128)[0]
+        if block not in (512, 1024, 2048):
+            raise BadImage(f"blocks of {block} bytes")
+        todo, seen = [(_number(volume, 158), _number(volume, 166), "")], set()
+        while todo:
+            start, size, prefix = todo.pop()
+            if start in seen:
+                raise BadImage("its folders form a loop")
+            seen.add(start)
+            data = self._read(start * block, size)
+            joined = continued = None  # the extents of the file before, and its name if it has more
+            at = 0
+            while at < size:
+                length = data[at]
+                if length == 0:  # an entry does not cross sectors: the rest of this one is empty
+                    at = (at // BLOCK + 1) * BLOCK
                     continue
-                name = prefix + _name(record)
-                if record.is_dir():
-                    walk(record, name + "/")
+                entry = data[at:at + length]
+                if length < 34 or len(entry) < length or 33 + entry[32] > length:
+                    raise BadImage("a directory entry is broken")
+                at += length
+                flags, raw = entry[25], entry[33:33 + entry[32]]
+                if raw in (b"\0", b"\1") or flags & ASSOCIATED:  # ".", ".." and a Mac resource fork
                     continue
-                extent = ((record.extent_location() + record.xattr_len) * block, record.size)
-                if before and before.continues and before.file_ident == record.file_ident:
-                    self._entries[name.lower()][1].append(extent)
-                else:
-                    self._entries.setdefault(name.lower(), (name, [extent]))
-                before = record
-
-        walk(iso.pvd.root_directory_record(), "")
+                name = prefix + _name(raw)
+                first = _number(entry, 2) + entry[1]  # after the extended attributes
+                if flags & FOLDER:
+                    todo.append((first, _number(entry, 10), name + "/"))
+                    continue
+                if raw != continued:
+                    joined = []
+                    self._entries.setdefault(name.lower(), (name, joined))
+                joined.append((first * block, _number(entry, 10)))
+                continued = raw if flags & CONTINUES else None
 
     def close(self) -> None:
         self._file.close()
@@ -200,10 +219,16 @@ class Disc:
         entry = self._entries.get(name.lower())
         return sum(size for _, size in entry[1]) if entry else None
 
+    def complete(self, name: str) -> bool:
+        """Whether the image goes on to the end of the file."""
+        return all(start + size <= self._end for start, size in self._entries[name.lower()][1] if size)
+
     def open(self, name: str) -> BinaryIO:
         entry = self._entries.get(name.lower())
         if entry is None:
             raise FileNotFoundError(f"{name} is not on the disc {self.path.name}")
+        if not self.complete(name):
+            raise BadImage(f"{self.path.name}: the image is incomplete, it does not have all of {entry[0]}")
         return _File(self._stream, entry[1])
 
     def copy(self, name: str, target: Path) -> None:
@@ -216,7 +241,7 @@ class Disc:
                     shutil.copyfileobj(source, out, CHUNK)
                     written = out.tell()
                 if written != self.size(name):
-                    raise BadImage(f"{self.path.name} is damaged: {name} has {written} of {self.size(name)} bytes")
+                    raise BadImage(f"{self.path.name}: only {written} of {self.size(name)} bytes of {name} were read")
             except BaseException:
                 target.unlink(missing_ok=True)
                 raise

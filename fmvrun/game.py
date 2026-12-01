@@ -192,10 +192,12 @@ def speller(names: Mapping[str, str]) -> Callable[[str], str]:
     return spell
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Item:
     size: int
     open: Callable[[], BinaryIO]
+    complete: bool = True
+    sha256: str | None = None  # once it was read
 
 
 class _Images:
@@ -206,7 +208,7 @@ class _Images:
 
     def in_folder(self, folder, listings):
         if folder not in self._discs:
-            from fmvrun.images import Disc, is_track  # other input forms do without pycdlib
+            from fmvrun.images import Disc, is_track  # that module imports this one
             discs = self._discs[folder] = []
             names = [name for names in _names(folder, listings).values() for name in names if name[0] != "."]
             for path in sorted(folder / name for name in names if name.lower().endswith((".iso", ".cue"))):
@@ -237,35 +239,42 @@ def _in_folder(folder, path, listings):
 
 def _in_image(disc, path):
     size = disc.size(path)
-    return None if size is None else _Item(size, lambda: disc.open(path))
+    return None if size is None else _Item(size, lambda: disc.open(path), disc.complete(path))
 
 
-def _locate_discs(form, root, listings, images):
-    chosen, discs, sizes = {}, {}, {}
+def _locate_discs(form, root, listings, images, hashes, progress):
+    tried = {}  # label -> [(path, Disc or None, its pairs of check and item, those that differ)], the best first
     for label in {check.disc: None for check in form.identify}:
         checks = [check for check in form.identify if check.disc == label]
         places = [(root, None)]
         if label is not None:
             places = [(disc.path, disc) for disc in images.in_folder(root, listings) if disc.label == label]
             places += [(folder, None) for folder in (root, *_folders(root, listings))]
-        best = (0, 0)
+        tried[label] = []
         for path, disc in places:
-            items = [_in_image(disc, c.path) if disc else _in_folder(path, c.path, listings) for c in checks]
-            score = (sum(bool(i) and i.size == c.size for c, i in zip(checks, items)), sum(map(bool, items)))
-            if score > best:
-                best = score
-                chosen |= {id(check): item for check, item in zip(checks, items)}
-                if label is not None:
-                    discs[label] = path
-                    sizes[label] = {str(p): p.stat().st_size for p in (disc.sources if disc else ())}
-    return ([chosen.get(id(check)) for check in form.identify], discs,
-            {path: size for found in sizes.values() for path, size in found.items()})
+            pairs = [(c, _in_image(disc, c.path) if disc else _in_folder(path, c.path, listings)) for c in checks]
+            tried[label].append((path, disc, pairs, _differences(pairs)))
+        tried[label].sort(key=lambda t: (len(t[3]), sum(item is None for _, item in t[2])))
+    located, discs, sizes = {}, {}, {}
+    verify = hashes and not any(places[0][3] for places in tried.values())  # no disc is missing
+    for label, places in tried.items():
+        same = [place for place in places if not place[3]]
+        best = places[0]
+        if verify and len(same) > 1:
+            best = next((p for p in same if not any(_hash_differs(c, i, progress) for c, i in p[2])), best)
+        path, disc, pairs, _ = best
+        located |= {id(check): item for check, item in pairs}
+        if label is not None:
+            discs[label] = path
+            if disc:
+                sizes |= {str(p): p.stat().st_size for p in disc.sources}
+    return [located[id(check)] for check in form.identify], discs, sizes
 
 
-def _locate(form, root, listings, images):
+def _locate(form, root, listings, images, hashes, progress):
     """The input's items, in the order of form.identify (None: not there), its discs and the sizes of their images."""
     if form.form == "images":
-        return _locate_discs(form, root, listings, images)
+        return _locate_discs(form, root, listings, images, hashes, progress)
     return [_in_folder(root, check.path, listings) for check in form.identify], {}, {}
 
 
@@ -274,17 +283,21 @@ def _shown(check):
 
 
 def _differences(pairs):
-    """(path, reason) of every file that is missing or has another size."""
-    return [(_shown(c), "size" if i else "missing") for c, i in pairs if not i or i.size != c.size]
+    """(path, reason) of every file that is missing, has another size or is cut off."""
+    reasons = ((c, "missing" if not i else "size" if i.size != c.size else None if i.complete else "incomplete")
+               for c, i in pairs)
+    return [(_shown(c), reason) for c, reason in reasons if reason]
 
 
 def _hash_differs(check, item, progress):
     if check.sha256 is None:
         return False
-    if progress:
-        progress(f"Checking {_shown(check)}")
-    with item.open() as f:
-        return hashlib.file_digest(f, hashlib.sha256).hexdigest() != check.sha256
+    if item.sha256 is None:
+        if progress:
+            progress(f"Checking {_shown(check)}")
+        with item.open() as f:
+            item.sha256 = hashlib.file_digest(f, hashlib.sha256).hexdigest()
+    return item.sha256 != check.sha256
 
 
 def find_input(game: Game, game_dir: Path, hashes: bool = True,
@@ -308,7 +321,7 @@ def _find_input(game, game_dir, hashes, progress, images):
     failures = []
     for root in levels():
         for form in game.inputs:
-            items, discs, sizes = _locate(form, root, listings, images)
+            items, discs, sizes = _locate(form, root, listings, images, hashes, progress)
             pairs = list(zip(form.identify, items))
             wrong = _differences(pairs)
             matched = len(pairs) - len(wrong)
@@ -341,6 +354,7 @@ _REASONS = {
     "missing": "is missing",
     "size": "has another size",
     "hash": "has other contents",
+    "incomplete": "is cut off: the image is incomplete",
 }
 
 

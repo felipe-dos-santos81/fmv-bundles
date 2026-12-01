@@ -57,6 +57,8 @@ def main():
             except OSError as e:
                 sys.exit(str(e))
             for path, size in disc.files():
+                if not disc.complete(path):
+                    sys.exit(f"{source}: the image is incomplete, it does not have all of {path}")
                 add(path, size, lambda: disc.open(path), disc.label)
             disc.close()
         elif source.is_dir():

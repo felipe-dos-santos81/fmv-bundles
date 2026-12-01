@@ -74,7 +74,6 @@ def _self_test():
     import PIL.Image
     import PIL.ImageDraw
     import PIL.ImageFont
-    import pycdlib  # noqa: F401
     font = resource_dir() / "fixes" / "font.ttf"
     if font.exists():
         PIL.ImageFont.truetype(str(font), 30)

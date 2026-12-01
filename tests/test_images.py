@@ -172,6 +172,73 @@ def test_big_endian_extent_that_disagrees(tmp_path):  # as on the fourth disc of
     check_disc(put(tmp_path / "x.iso", data[:at + 6] + b"\x00\x00\x00\x77" + data[at + 10:]), tmp_path)
 
 
+def entry_at(data, name):
+    """Where the directory entry of a name starts."""
+    return data.index(bytes([len(name)]) + name) - 32
+
+
+def with_number(data, entry, offset, value):
+    at = entry + offset
+    return data[:at] + struct.pack("<I", value) + data[at + 4:]
+
+
+def test_pycdlib_is_not_needed():
+    code = "import sys, fmvrun.__main__, fmvrun.images; sys.exit('pycdlib' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_folder_loop_is_refused(tmp_path):
+    data = iso_bytes()
+    root = struct.unpack("<I", data[16 * 2048 + 158:][:4])[0]
+    with pytest.raises(BadImage, match="x.iso"):
+        Disc(put(tmp_path / "x.iso", with_number(data, entry_at(data, b"DATA"), 2, root)))
+
+
+@pytest.mark.parametrize("length", [10, 33, 200])
+def test_entry_that_does_not_fit_is_refused(tmp_path, length):  # it is too short, or runs past its folder
+    data = iso_bytes()
+    at = entry_at(data, b"README.TXT;1")
+    data = with_number(data, 16 * 2048 + 156, 10, at % 2048 + 100)  # the size of the root
+    data = data[:at] + bytes([length]) + data[at + 1:]
+    with pytest.raises(BadImage, match="x.iso"):
+        Disc(put(tmp_path / "x.iso", data))
+
+
+def test_name_longer_than_its_entry_is_refused(tmp_path):
+    data = iso_bytes()
+    at = entry_at(data, b"MOVIE.AVI;1")  # no padding follows this name
+    with pytest.raises(BadImage, match="x.iso"):
+        Disc(put(tmp_path / "x.iso", data[:at + 32] + b"\xff" + data[at + 33:]))
+
+
+@pytest.mark.parametrize("size", [0xffffffff, 10_000_000])
+def test_folder_past_the_end_is_refused(tmp_path, size):
+    data = iso_bytes()
+    with pytest.raises(BadImage, match="x.iso.*incomplete"):
+        Disc(put(tmp_path / "x.iso", with_number(data, entry_at(data, b"DATA"), 10, size)))
+
+
+def test_entries_in_the_second_sector_of_a_folder(tmp_path):
+    files = {f"/F{i:07}.DAT;1": b"x" for i in range(100)}
+    disc = Disc(put_iso(tmp_path / "x.iso", files=files))
+    assert dict(disc.files()) == {name[1:-2]: 1 for name in files}
+    disc.close()
+
+
+def test_joliet_only_descriptor_is_no_volume(tmp_path):
+    data = iso_bytes(joliet=3)
+    with pytest.raises(BadImage, match="x.iso"):
+        Disc(put(tmp_path / "x.iso", data[:16 * 2048] + b"\2" + data[16 * 2048 + 1:]))
+
+
+@pytest.mark.parametrize("size", [0, 3, 65535])
+def test_bad_block_size_is_refused(tmp_path, size):
+    data = iso_bytes()
+    at = 16 * 2048 + 128
+    with pytest.raises(BadImage, match="x.iso"):
+        Disc(put(tmp_path / "x.iso", data[:at] + struct.pack("<H", size) + data[at + 2:]))
+
+
 @pytest.mark.parametrize("name", [b"../../E.TXT", b"A/../../E.T", b"..\\..\\E.TXT", b"C:EVIL1.TXT", b"A\0B\0\0\0\0\0\0\0\0"])
 def test_unsafe_name_is_refused(tmp_path, name):
     data = iso_bytes(files={"/ABCDEFGH.TX;1": b"x"})
@@ -188,11 +255,11 @@ def test_folder_name_that_windows_reads_as_the_parent_is_refused(tmp_path, name)
 
 
 def test_associated_file_is_not_listed(tmp_path):  # the resource fork on a Mac disc
-    data = bytearray(iso_bytes(files={"/A.TXT;1": b"data", "/B.TXT;1": b"fork"}))
-    at = data.index(b"B.TXT;1")
-    data[at:at + 1], data[at - 8] = b"A", 4
-    with_fork = put(tmp_path / "x.iso", bytes(data))
-    disc = Disc(with_fork)
+    data = bytearray(iso_bytes(files={"/A.TXT;1": b"fork", "/B.TXT;1": b"data"}))
+    data[data.index(b"A.TXT;1") - 8] = 4
+    data[data.index(b"B.TXT;1")] = ord("A")
+    disc = Disc(put(tmp_path / "x.iso", bytes(data)))
+    assert list(disc.files()) == [("A.TXT", 4)]
     disc.extract("A.TXT", tmp_path)
     disc.close()
     assert (tmp_path / "A.TXT").read_bytes() == b"data"
@@ -208,6 +275,39 @@ def test_file_in_two_extents(tmp_path):
     assert list(disc.files()) == [("A.TXT", 2406)]
     disc.close()
     assert (tmp_path / "A.TXT").read_bytes() == b"first " * 400 + b"second"
+
+
+def test_first_of_two_files_with_one_name(tmp_path):
+    data = bytearray(iso_bytes(files={"/A.TXT;1": b"first", "/B.TXT;1": b"second"}))
+    data[data.index(b"B.TXT;1")] = ord("A")
+    disc = Disc(put(tmp_path / "x.iso", bytes(data)))
+    assert list(disc.files()) == [("A.TXT", 5)]
+    disc.close()
+
+
+def test_empty_file_with_an_address_past_the_end_is_complete(tmp_path):
+    data = iso_bytes()
+    disc = Disc(put(tmp_path / "x.iso", with_number(data, entry_at(data, b"EMPTY.;1"), 2, 0xffff)))
+    assert disc.complete("EMPTY")
+    disc.close()
+
+
+def test_data_starts_after_the_extended_attributes(tmp_path):
+    data = iso_bytes()
+    at = entry_at(data, b"README.TXT;1")
+    data = with_number(data, at, 2, struct.unpack_from("<I", data, at + 2)[0] - 1)
+    check_disc(put(tmp_path / "x.iso", data[:at + 1] + b"\1" + data[at + 2:]), tmp_path)
+
+
+def test_image_that_shrinks_while_it_is_read_never_gives_a_short_file(tmp_path):
+    path = put_iso(tmp_path / "x.iso", files={"/ZBIG.AVI;1": b"z" * 900_000})
+    disc = Disc(path)
+    with path.open("r+b") as f:
+        f.truncate(400_000)
+    with pytest.raises(BadImage, match="ZBIG.AVI"):
+        disc.extract("ZBIG.AVI", tmp_path / "out")
+    disc.close()
+    assert tree(tmp_path / "out") == []
 
 
 def test_extract_ignores_case_and_writes_the_wanted_spelling(tmp_path):
@@ -260,7 +360,7 @@ def test_truncated_image_never_gives_a_short_file(tmp_path, mode):
         path = put_cue(tmp_path / "y.cue", data=data[:len(data) // 2048 * 2048])
     disc = Disc(path)
     assert dict(disc.files())["ZBIG.AVI"] == 900_000
-    with pytest.raises(BadImage, match="ZBIG.AVI.* of 900000"):
+    with pytest.raises(BadImage, match="the image is incomplete.*ZBIG.AVI"):
         disc.extract("ZBIG.AVI", tmp_path / "out")
     disc.extract("README.TXT", tmp_path / "out")
     disc.close()
@@ -385,6 +485,64 @@ def test_wrong_file_in_an_image(folder, check, reason):
     with pytest.raises(WrongEdition) as e:
         find_input(game_with(images_form(check)), folder)
     assert e.value.reason == reason
+
+
+@pytest.mark.parametrize("kind", ["iso", "cue"])
+def test_incomplete_image_is_refused_by_size_alone(folder, tmp_path, kind):
+    data = truncated(tmp_path).read_bytes()
+    if kind == "iso":
+        put(folder / "x.iso", data)
+    else:
+        put_cue(folder / "x.cue", data=data[:len(data) // 2048 * 2048])
+    game = game_with(images_form(README, FileCheck("ZBIG.AVI", 900_000, None, "TESTCD")))
+    for hashes in (True, False):
+        with pytest.raises(WrongEdition) as e:
+            find_input(game, folder, hashes=hashes)
+        assert (e.value.path, e.value.reason) == ("TESTCD: ZBIG.AVI", "incomplete")
+        assert "the image is incomplete" in message_for(e.value, game)
+
+
+def test_incomplete_file_that_is_not_listed_does_not_matter(folder, tmp_path):
+    put(folder / "x.iso", truncated(tmp_path).read_bytes())
+    assert find_input(game_with(images_form(README)), folder).discs == {"TESTCD": folder / "x.iso"}
+
+
+def test_complete_copy_is_used_instead_of_an_incomplete_one(folder, tmp_path):
+    whole = iso_bytes(files={"/README.TXT;1": b"hello", "/ZBIG.AVI;1": b"z" * 900_000})
+    put(folder / "a.iso", truncated(tmp_path).read_bytes())
+    put(folder / "b.iso", whole)
+    game = game_with(images_form(README, FileCheck("ZBIG.AVI", 900_000, None, "TESTCD")))
+    assert find_input(game, folder).discs == {"TESTCD": folder / "b.iso"}
+
+
+def test_second_image_with_the_label_is_used_when_the_first_has_other_contents(folder):
+    put_iso(folder / "a.iso", files={"/README.TXT;1": b"HELLO", "/DATA/MOVIE.AVI;1": MOVIE})
+    put_iso(folder / "b.iso")
+    put_iso(folder / "c.iso")
+    lines = []
+    found = find_input(game_with(FORM), folder, progress=lines.append)
+    assert found.discs == {"TESTCD": folder / "b.iso"}
+    assert set(found.image_sizes) == {str(folder / "b.iso")}
+    assert len(lines) == 3  # README of a, both files of b: nothing is hashed twice
+    (folder / "b.iso").unlink()
+    (folder / "c.iso").unlink()
+    with pytest.raises(WrongEdition) as e:
+        find_input(game_with(FORM), folder)
+    assert e.value.reason == "hash"
+
+
+def test_folder_is_used_when_the_image_has_other_contents(folder):
+    put_iso(folder / "a.iso", files={"/README.TXT;1": b"HELLO", "/DATA/MOVIE.AVI;1": MOVIE})
+    put_folder_disc(folder / "d")
+    assert find_input(game_with(FORM), folder).discs == {"TESTCD": folder / "d"}
+
+
+def test_two_images_with_the_label_are_not_hashed_when_another_disc_is_missing(folder, monkeypatch):
+    put_iso(folder / "a.iso")
+    put_iso(folder / "b.iso")
+    monkeypatch.setattr("fmvrun.game._hash_differs", lambda *a: pytest.fail("hashed"))
+    with pytest.raises(WrongEdition):
+        find_input(game_with(images_form(README, FileCheck("X.DAT", 1, None, "SECOND"))), folder)
 
 
 def test_unreadable_images_do_not_stop_the_search(folder):
@@ -572,6 +730,7 @@ def test_second_launch_does_not_open_images(env, monkeypatch):
     first = run(env, game)
     import fmvrun.images
     monkeypatch.setattr(fmvrun.images, "Disc", lambda *a: pytest.fail("opened"))
+    monkeypatch.setattr(prepare_module, "Disc", lambda *a: pytest.fail("opened"), raising=False)
     monkeypatch.setattr(prepare_module, "find_input", lambda *a, **k: pytest.fail("searched"))
     assert run(env, game) == first
 
@@ -616,6 +775,12 @@ def test_manifest_of_images(folder, tmp_path):
 def test_manifest_of_a_cue(tmp_path):
     code, out, err = manifest(put_cue(tmp_path / "x.cue"))
     assert code == 0 and {e["path"]: e["size"] for e in json.loads(out)} == LISTED
+
+
+@pytest.mark.parametrize("args", [(), ("--hash", "*")])
+def test_manifest_refuses_an_incomplete_image(tmp_path, args):
+    code, out, err = manifest(truncated(tmp_path), *args)
+    assert code != 0 and out == "" and "the image is incomplete" in err and "Traceback" not in err
 
 
 def test_manifest_refuses_a_disc_listed_twice(tmp_path):
