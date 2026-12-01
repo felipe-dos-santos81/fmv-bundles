@@ -1,6 +1,6 @@
-/* Decodes and seeks through every clip in a game folder; prints a line for each one that misbehaves, then the counts.
- * A bare video stream (clip.h) has no sound; it is listed, and passes if the rest is right.
- * Expected: one failure in Mad Dog II, Town2/death13.mpg, whose sound ends early on the disc.
+/* Decodes and seeks through every clip (*.mpg) in a game folder. Prints a line for each one that fails, then the counts.
+ * Ends with 0 if there are clips and all pass. Two kinds are listed too, and pass if the rest is right:
+ * a bare video stream (clip.h), which has no sound, and SHORT_SOUND, whose sound ends early on the disc of Mad Dog II.
  * cc -O2 -w -o test_clips test_clips.c -lm, then: test_clips <game folder> */
 #define _XOPEN_SOURCE 600
 #include <ftw.h>
@@ -12,6 +12,8 @@
 #define PL_MPEG_IMPLEMENTATION
 #include "pl_mpeg.h"
 #include "clip.h"
+
+#define SHORT_SOUND "/Town2/death13.mpg"
 
 static int clips, failed;
 
@@ -38,21 +40,25 @@ static int check(const char *path)
     int bare = clip_is_bare(p);
     int ok = bare ? plm_video_has_header(p->video_decoder) : plm_probe(p, 1 << 20) && plm_has_headers(p);
     int audio = plm_get_num_audio_streams(p), rate = plm_get_samplerate(p);
-    double length = bare ? 0 : plm_get_duration(p);
+    double length = bare ? 0 : plm_get_duration(p), frame = 1 / plm_get_framerate(p);
+    size_t end = strlen(path), tail = strlen(SHORT_SOUND);
+    int short_sound = end >= tail && !strcmp(path + end - tail, SHORT_SOUND);
+    /* every frame of a bare stream, as Mad Dog McCree seeks to single frames of it */
+    double step = bare ? frame : 1, allowed = bare ? .001 : .051;
     if (bare) while ((f = plm_decode_video(p))) length = f->time;
     f = clip_seek_frame(p, 0);
     double first = f ? f->time : -1;
-    for (double t = 0; t < length - .1; t += 1.0) {
-        f = clip_seek_frame(p, t > 0 ? t - .5 / 29.97 : 0);
-        if ((!f || fabs(f->time - t) > .051) && ++seekbad < 3) printf("   %s seek %.3f got %.3f\n", path, t, f ? f->time : -1);
+    for (double t = 0; t < length + (bare ? .001 : -.1); t += step) {
+        f = clip_seek_frame(p, t > 0 ? t - frame / 2 : 0);
+        if ((!f || fabs(f->time - t) > allowed) && ++seekbad < 3) printf("   %s seek %.3f got %.3f\n", path, t, f ? f->time : -1);
     }
     clip_rewind(p);
     while ((f = plm_decode_video(p))) { frames++; last = f->time; }
     plm_rewind(p);
     while ((s = plm_decode_audio(p))) audio_end = s->time;
     bad = fabs(last - length) > .2 || seekbad || first != 0 || !ok || !frames
-        || (bare ? audio : !audio || !rate || fabs(audio_end - last) > .5);
-    if (bad || bare) printf("%s hdr %d dur %.3f audio %d rate %d fps %.3f frames %d last %.3f first %.3f seekbad %d audio_end %.3f\n",
+        || (bare ? audio : !audio || !rate || (fabs(audio_end - last) > .5 && !short_sound));
+    if (bad || bare || short_sound) printf("%s hdr %d dur %.3f audio %d rate %d fps %.3f frames %d last %.3f first %.3f seekbad %d audio_end %.3f\n",
                     path, ok, length, audio, rate, plm_get_framerate(p), frames, last, first, seekbad, audio_end);
     plm_destroy(p);
     return bad;

@@ -51,6 +51,17 @@ def test_state_names():
     assert not set("".join(names)) & set('<>:"/\\|?*')  # not allowed on Windows
 
 
+@pytest.mark.parametrize("game_id", ["johnnyrock", "maddog", "maddog2"])
+def test_registry_file_is_the_template(game_id):
+    def lines(text):
+        return [line for line in text.splitlines() if not line.startswith(";")]
+
+    template = (FILES[0].parent.parent.parent / "families/wine/wsjrplay.reg").read_text(encoding="ascii")
+    own = (FILES[0].parent.parent / game_id / "fixes/wsjrplay.reg").read_text(encoding="ascii")
+    assert lines(own) == lines(template.replace("<dir>", GAMES[game_id].family_config["dir"]))
+    assert "<dir>" not in own
+
+
 @pytest.mark.parametrize("game_id", GAMES)
 def test_readme_has_sections_and_untested_status(game_id):
     text = (FILES[0].parent.parent / game_id / "README.md").read_text(encoding="utf-8")

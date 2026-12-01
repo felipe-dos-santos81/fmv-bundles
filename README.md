@@ -1,6 +1,6 @@
 # fmv-bundles
 
-Packages that start old FMV adventure games in a window on a modern computer. Each package holds a game engine (ScummVM or DOSBox), a small launcher, and fixes that were worked out for one game.
+Packages that start old FMV adventure games in a window on a modern computer. Each package holds a game engine (ScummVM, DOSBox or Wine), a small launcher, and fixes that were worked out for one game.
 
 ## What this is not
 
@@ -18,7 +18,11 @@ Packages that start old FMV adventure games in a window on a modern computer. Ea
 | The 11th Hour | `11h` | ScummVM | planned for the first release |
 | The Beast Within: A Gabriel Knight Mystery (Gabriel Knight 2) | `gk2` | ScummVM | planned for the first release |
 | Ripper | `ripper` | DOSBox | not released yet: the patch files are not added |
-| The X-Files, Black Dahlia, Crime Patrol, Who Shot Johnny Rock?, Mad Dog McCree, Mad Dog II | | Wine | not released yet; planned, with no date |
+| Crime Patrol | `crimepatrol` | Wine (macOS, Linux) | not released yet; planned, with no date |
+| Who Shot Johnny Rock? | `johnnyrock` | Wine (macOS, Linux) | not released yet; planned, with no date |
+| Mad Dog McCree | `maddog` | Wine (macOS, Linux) | not released yet; planned, with no date |
+| Mad Dog II: The Lost Gold | `maddog2` | Wine (macOS, Linux) | not released yet; planned, with no date |
+| The X-Files, Black Dahlia | | Wine | not released yet; planned, with no date |
 
 Each game has a `games/<id>/README.md` with the edition that works, how to supply your files, and its known limits.
 
@@ -32,6 +36,7 @@ Each game has a `games/<id>/README.md` with the edition that works, how to suppl
 ### macOS
 
 - Apple Silicon only. Intel Macs are not supported.
+- The Wine games also need Rosetta. To install it, run `softwareupdate --install-rosetta` in Terminal.
 - The app is not notarized, so macOS blocks it. In Terminal, run this with the path of the unpacked folder:
 
   `xattr -dr com.apple.quarantine "<the folder>"`
@@ -68,7 +73,7 @@ Each game keeps them in one folder, named `<Game name> (fmv-bundles)`:
 | Linux | `~/.local/share/` (`$XDG_DATA_HOME` if it is an absolute path) |
 | Windows | `%LOCALAPPDATA%\` |
 
-The `saves` folder, `scummvm.ini` (or `dosbox.conf`) and the log of the last launch are in it. Deleting the folder resets the game and deletes the saves. The game's README has the details.
+The `saves` folder, `scummvm.ini` (or `dosbox.conf`) and the log of the last launch are in it; for a Wine game, the working copy of the game, Wine's own files and the log. Deleting the folder resets the game and deletes the saves. The game's README has the details.
 
 ## Status
 
@@ -81,8 +86,12 @@ Nobody has played a game with these packages yet. `untested` means exactly that.
 | The 7th Guest | untested | untested | untested |
 | The 11th Hour | untested | untested | untested |
 | Gabriel Knight 2 | untested | untested | untested |
+| Crime Patrol | untested | untested | no package |
+| Who Shot Johnny Rock? | untested | untested | no package |
+| Mad Dog McCree | untested | untested | no package |
+| Mad Dog II | untested | untested | no package |
 
-Ripper and the Wine games are not released. Their packages are not built.
+Ripper, The X-Files and Black Dahlia are not released. Their packages are not built.
 
 ## Report a result
 
