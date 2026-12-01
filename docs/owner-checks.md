@@ -21,7 +21,7 @@ Run each package for the owner's Mac and for one other system, with your own cop
   - Quit on the start menu needs two clicks on the same spot.
 - The 11th Hour: F10 opens ScummVM's menu; save and load from it. Gameplay is not tested beyond the skull brightness screen.
 - Gabriel Knight 2: only the intro credits were seen. Check mouse input, sound, saving and loading.
-- Ripper: not released, so there is no package yet. When there is one: it reaches the main menu with sound, and the cursor moves at the pointer's speed. If not, change only `mouse_sensitivity` in `fixes/dosbox.conf` and record the value. Reading discs 2 to 6 and restoring a save are not tested.
+- Ripper: not released, so there is no package yet. When there is one: it reaches the main menu with sound, and the cursor moves at the pointer's speed. If not, change only `mouse_sensitivity` in the package's `fixes/dosbox.conf` (not in the state folder's `dosbox.conf`, which is written again at every launch) and record the value. Reading discs 2 to 6 and restoring a save are not tested.
 - Crime Patrol, Who Shot Johnny Rock?, Mad Dog McCree and Mad Dog II, on macOS and on x86_64 Linux:
   - The difficulty screen appears (in Mad Dog McCree it is the clip without sound). The sight follows the pointer exactly in play, a hit counts, and the pointer leaves the window at any time.
   - Reload (right click). The pointer moves only in Who Shot Johnny Rock?, until R is pressed.
