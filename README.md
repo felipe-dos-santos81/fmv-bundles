@@ -72,7 +72,7 @@ The `saves` folder, `scummvm.ini` (or `dosbox.conf`) and the log of the last lau
 
 ## Status
 
-Nobody has run these packages on a real machine yet. `untested` means exactly that.
+Nobody has played a game with these packages yet. `untested` means exactly that. Only the Linux ScummVM build was started with the five games, under a virtual display on an arm64 machine, up to their first screens. The released Linux packages are x86_64.
 
 | Game | macOS | Linux | Windows |
 |---|---|---|---|
@@ -101,4 +101,10 @@ pytest -q
 
 ## Licence
 
-Our code is MIT (`LICENSE`). `families/wine/wow64cpu/` is LGPL-2.1. Each package has a `licenses` folder with the texts of what it contains, and `SOURCES.txt` with where to get the source of the programs we did not write.
+Our code is MIT (`LICENSE`). These parts of the repository have other licences:
+
+- `families/wine/wow64cpu/`: LGPL-2.1.
+- `families/wine/wsjrplay/pl_mpeg.h`, by Dominic Szablewski: MIT.
+- `games/t7g/fixes/font.ttf`, Liberation Serif Bold: SIL Open Font License 1.1 (`games/t7g/fixes/font-LICENSE.txt`).
+
+Each package has a `licenses` folder with the texts of what it contains, and `SOURCES.txt` with where to get the source of the programs we did not write.
