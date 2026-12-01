@@ -125,7 +125,7 @@ def test_download_that_ends_short_is_tried_again(download, pauses):
 
 
 def test_download_that_always_ends_short_is_not_called_a_mismatch(download):
-    with pytest.raises(http.client.IncompleteRead):
+    with pytest.raises(OSError, match="only 4 of 11 bytes"):
         download(*(Answer(GOOD[:4], len(GOOD)) for _ in range(6)))
 
 

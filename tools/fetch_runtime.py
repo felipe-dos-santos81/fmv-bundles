@@ -25,7 +25,7 @@ def _download(url, file):
             out.write(chunk)
         expected = response.headers.get("Content-Length")
         if expected and out.tell() < int(expected):  # read(size) does not report a connection that was cut
-            raise http.client.IncompleteRead(b"", int(expected) - out.tell())
+            raise OSError(f"only {out.tell()} of {expected} bytes came")
     return digest.hexdigest()
 
 
