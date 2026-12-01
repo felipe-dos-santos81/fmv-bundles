@@ -36,19 +36,31 @@ class Builder:
         self.tmp, self.out, self.games = tmp, tmp / "out", tmp / "games"
         self.runtimes = {n: self.runtime(n) for n in ("scummvm", "dosbox", "wine", "innoextract", "unshield",
                                                       "cncddraw")}
-        self.shims = tmp / "shims"
+        self.shims, self.families, self.licenses = tmp / "shims", tmp / "families", tmp / "licenses"
+        put(self.families / "wine" / "ddraw.base.ini", b"[ddraw]\n")
+        put(self.families / "wine" / "player.reg", b'@="C:\\\\<dir>\\\\player.dll"\r\n')
+        put(self.families / "wine" / "wow64cpu" / "LICENSE", b"lgpl")
+        shutil.copytree(ROOT / "licenses", self.licenses)
+        for system in ("macos", "linux"):  # so that these tests do not depend on the real ones
+            put(self.licenses / f"wine-{system}.txt", system.encode())
+        self.commands = []
+
+    def run(self, argv, check):
+        assert check
+        self.commands.append((argv, listing(self.out)))
 
     def runtime(self, name):
+        """Holds the program for every system."""
         folder = self.tmp / "runtimes" / name
-        program = put(folder / "Contents" / "MacOS" / name, b"program")
-        program.chmod(0o755)
+        for program in (f"Contents/MacOS/{name}", name, f"{name}.exe", f"bin/{name}"):
+            put(folder / program, b"program").chmod(0o755)
         put(folder / f"{name}.dll", name.encode())
-        put(folder / "COPYING", b"licence")
         (folder / f"{name}-link").symlink_to(f"Contents/MacOS/{name}")
         return folder
 
     def launcher(self, system):
         folder = self.tmp / f"launcher-{system}"
+        shutil.rmtree(folder, ignore_errors=True)
         if system == "macos":
             put(folder / "Contents" / "MacOS" / "fmvrun", b"exe").chmod(0o755)
             put(folder / "Contents" / "Info.plist", plistlib.dumps({"CFBundleExecutable": "fmvrun", "LSUIElement": 1}))
@@ -87,10 +99,20 @@ class Builder:
 def builder(monkeypatch, tmp_path):
     b = Builder(tmp_path)
     monkeypatch.setattr(build_package, "GAMES", b.games)
+    monkeypatch.setattr(build_package, "FAMILIES", b.families)
     monkeypatch.setattr(list_games, "GAMES", b.games)
+    monkeypatch.setattr(build_package, "on_macos", lambda: True)
+    monkeypatch.setattr(build_package.subprocess, "run", b.run)
     runtimes = {name: {"linux": {"url": f"https://example.org/{name}.tar.xz"}} for name in b.runtimes}
     monkeypatch.setattr(build_package, "RUNTIMES", put(tmp_path / "runtimes.json", json.dumps(runtimes).encode()))
     return b
+
+
+@pytest.fixture
+def wine(builder, monkeypatch):
+    """A game with both kinds of DLL; its package has every licence text."""
+    monkeypatch.setattr(build_package, "LICENSES", builder.licenses)
+    return replace(DEMO, family="wine", family_config={"dir": "D"})
 
 
 def resources(package, system):
@@ -137,29 +159,20 @@ def test_ids_fit_a_bundle_identifier():
         assert re.fullmatch("[A-Za-z0-9.-]+", game_file.parent.name)
 
 
-def test_macos_signs_last_and_archives(builder, monkeypatch):
-    calls = []
-
-    def run(argv, check):
-        assert check
-        calls.append((argv, listing(builder.out)))
-
-    monkeypatch.setattr(build_package, "on_macos", lambda: True)
-    monkeypatch.setattr(build_package.subprocess, "run", run)
+def test_macos_signs_last_and_archives(builder):
     package = builder.build("macos")
-    (sign, at_signing), (archive, _) = calls
+    (sign, at_signing), (archive, _) = builder.commands
     app = str(package / "Demo Game.app")
     assert sign == ["codesign", "--force", "--deep", "-s", "-", app]
     assert archive == ["ditto", "-c", "-k", "--keepParent", str(package), str(builder.out / "Demo Game-macos.zip")]
     assert at_signing == listing(builder.out)
 
 
-def test_elsewhere_the_macos_package_is_not_signed(builder, monkeypatch, capsys):
+def test_macos_packages_are_made_on_macos(builder, monkeypatch):
     monkeypatch.setattr(build_package, "on_macos", lambda: False)
-    monkeypatch.setattr(build_package.subprocess, "run", None)
-    builder.build("macos")
-    assert "not signed" in capsys.readouterr().err
-    assert not (builder.out / "Demo Game-macos.zip").exists()
+    with pytest.raises(SystemExit, match="macOS"):
+        builder.build("macos")
+    assert not builder.out.exists()
 
 
 def test_linux_archive(builder):
@@ -170,7 +183,8 @@ def test_linux_archive(builder):
     assert {(m.uid, m.gid, m.uname, m.gname) for m in members} == {(0, 0, "", "")}
     assert by_name["Demo Game-linux/demo"].mode & 0o111
     assert by_name["Demo Game-linux/res/runtime/dosbox-link"].issym()
-    assert set(by_name) == {"Demo Game-linux"} | {f"Demo Game-linux/{p}" for p in listing(builder.out / "Demo Game-linux")}
+    files = listing(builder.out / "Demo Game-linux")
+    assert set(by_name) == {"Demo Game-linux"} | {f"Demo Game-linux/{path}" for path in files}
     assert [m.name.split("/") for m in members] == sorted(m.name.split("/") for m in members)
 
 
@@ -197,24 +211,56 @@ def test_system_not_listed_builds_nothing(builder):
     assert not builder.out.exists()
 
 
-@pytest.mark.parametrize("family, changes, names, where", [
-    ("scummvm", {}, ["scummvm"], "runtime/scummvm.dll"),
-    ("wine", {}, ["wine"], "runtime/wine.dll"),
-    ("dosbox", {"inputs": [FOLDER, GOG]}, ["dosbox", "innoextract"], "tools/innoextract.dll"),
-    ("dosbox", {"inputs": [replace(FOLDER, assemble=[{"unshield": "a.cab", "to": "."}])]}, ["dosbox", "unshield"],
-     "tools/unshield.dll"),
-    ("wine", {"family_config": {"overrides": "ddraw=n,b"}}, ["wine", "cncddraw"], "shims/cncddraw.dll"),
-    ("wine", {"family_config": {"cncddraw": {}}}, ["wine", "cncddraw"], "shims/cncddraw.dll"),
+UNSHIELD = replace(FOLDER, assemble=[{"unshield": "a.cab", "to": "."}])
+OVERRIDE = {"dir": "D", "overrides": "ddraw=n,b"}
+
+
+@pytest.mark.parametrize("system, family, changes, names", [
+    ("linux", "scummvm", {}, {"scummvm": "runtime"}),
+    ("windows", "scummvm", {}, {"scummvm": "runtime"}),
+    ("linux", "wine", {}, {"wine": "runtime"}),
+    ("macos", "wine", {}, {"wine": "runtime"}),
+    ("windows", "wine", {}, {}),
+    ("linux", "native", {}, {}),
+    ("linux", "dosbox", {"inputs": [FOLDER, GOG]}, {"dosbox": "runtime", "innoextract": "tools"}),
+    ("windows", "dosbox", {"inputs": [FOLDER, GOG]}, {"dosbox": "runtime", "innoextract": "tools"}),
+    ("linux", "dosbox", {"inputs": [UNSHIELD]}, {"dosbox": "runtime", "unshield": "tools"}),
+    ("linux", "wine", {"family_config": OVERRIDE}, {"wine": "runtime", "cncddraw": "shims"}),
+    ("windows", "wine", {"family_config": OVERRIDE}, {"cncddraw": "shims"}),
+    ("linux", "wine", {"family_config": {"dir": "D", "dlls": {"cncddraw.dll": "D/DDRAW.dll"}}},
+     {"wine": "runtime", "cncddraw": "shims"}),
 ])
-def test_needed_runtimes(builder, family, changes, names, where):
-    game = replace(DEMO, family=family, **changes)
-    package = builder.build("linux", game, builder.runtimes)  # more than it needs
-    assert (package / "res" / where).is_file()
-    kept = {p.name for p in (package / "res").rglob("*.dll")}
-    assert kept == {f"{name}.dll" for name in names}
+def test_needed_runtimes(builder, wine, system, family, changes, names):
+    game = replace(wine, family=family, **changes)
+    package = builder.build(system, game, builder.runtimes)  # more than it needs
+    res = resources(package, system)
+    assert {p.relative_to(res).as_posix() for p in res.rglob("*.dll")} == {f"{d}/{n}.dll" for n, d in names.items()}
     for missing in names:
         with pytest.raises(SystemExit, match=missing):
-            builder.build("linux", game, [n for n in builder.runtimes if n != missing])
+            builder.build(system, game, [n for n in builder.runtimes if n != missing])
+
+
+@pytest.mark.parametrize("system, family, program", [
+    ("macos", "dosbox", "runtimes/dosbox/Contents/MacOS/dosbox"),
+    ("linux", "dosbox", "runtimes/dosbox/dosbox"),
+    ("windows", "dosbox", "runtimes/dosbox/dosbox.exe"),
+    ("macos", "wine", "runtimes/wine/bin/wine"),
+    ("linux", "wine", "runtimes/wine/bin/wine"),
+    ("linux", "dosbox", "runtimes/innoextract/innoextract"),
+    ("windows", "dosbox", "runtimes/innoextract/innoextract.exe"),
+    ("macos", "dosbox", "runtimes/innoextract/innoextract"),
+])
+def test_a_program_that_fmvrun_starts_must_be_there(builder, wine, system, family, program):
+    game = replace(wine, family=family, inputs=[FOLDER, GOG])
+    names = [family, "innoextract"]
+    builder.build(system, game, names)
+    if system != "windows":
+        (builder.tmp / program).chmod(0o644)  # GitHub's artifacts lose the mode
+        with pytest.raises(SystemExit, match=Path(program).name):
+            builder.build(system, game, names)
+    (builder.tmp / program).unlink()
+    with pytest.raises(SystemExit, match=Path(program).name):
+        builder.build(system, game, names)
 
 
 def test_runtime_folder_must_exist(builder):
@@ -228,11 +274,11 @@ def test_bad_runtime_argument(builder):
         builder.build("linux", runtime="dosbox")
 
 
-def test_shims(builder):
+def test_shims(builder, wine):
     put(builder.shims / "demo" / "player.dll", b"player")
     put(builder.shims / "demo" / "player.map", b"")
     put(builder.shims / "other" / "other.dll", b"")
-    game = replace(DEMO, family="wine", family_config={"dlls": {"player.dll": "D/player.dll"}})
+    game = replace(wine, family_config={"dir": "D", "dlls": {"player.dll": "D/player.dll"}})
     package = builder.build("linux", game, ["wine"], shims=builder.shims)
     assert listing(package / "res" / "shims") == {"player.dll"}
     assert "mingw-w64-runtime.txt" in listing(package / "licenses")
@@ -240,9 +286,9 @@ def test_shims(builder):
         builder.build("linux", game, ["wine"])
 
 
-def test_pl_mpeg_licence_goes_with_the_players(builder):
+def test_pl_mpeg_licence_goes_with_the_players(builder, wine):
     put(builder.shims / "demo" / "wsjrplay.dll", b"")
-    package = builder.build("linux", replace(DEMO, family="wine"), ["wine"], shims=builder.shims)
+    package = builder.build("linux", wine, ["wine"], shims=builder.shims)
     assert "pl_mpeg.txt" in listing(package / "licenses")
 
 
@@ -261,14 +307,92 @@ def test_licences(builder, system):
     assert "wine" not in sources
 
 
-def test_a_runtime_without_licence_is_refused(builder, monkeypatch):
-    monkeypatch.setattr(build_package, "LICENSES", put(builder.tmp / "texts" / "x.txt", b"").parent)
-    for name in ("python", "pillow", "pyinstaller", "gcc-runtime"):
-        put(builder.tmp / "texts" / f"{name}.txt", b"")
-    builder.build("linux")  # its own COPYING is enough
-    (builder.runtimes["dosbox"] / "COPYING").unlink()
-    with pytest.raises(SystemExit, match="licence"):
-        builder.build("linux")
+def test_a_runtime_without_licence_text_is_refused(builder, monkeypatch):
+    monkeypatch.setitem(build_package.FOLDERS, "newtool", "tools")
+    monkeypatch.setattr(build_package, "needed_runtimes", lambda game, system: ["newtool"])
+    builder.runtimes["newtool"] = builder.runtime("newtool")
+    with pytest.raises(SystemExit, match="licence text.*newtool"):
+        builder.build("linux", names=["newtool"])
+
+
+@pytest.mark.parametrize("system", ["macos", "linux"])
+def test_wine_needs_the_texts_of_its_libraries(builder, wine, system):
+    licenses = builder.build(system, wine, ["wine"]) / "licenses"
+    assert (licenses / f"wine-{system}.txt").read_text() == system
+    assert listing(licenses) >= {"wine.txt", "SOURCES.txt"}
+    (builder.licenses / f"wine-{system}.txt").unlink()
+    with pytest.raises(SystemExit, match=f"licence text.*wine-{system}"):
+        builder.build(system, wine, ["wine"])
+
+
+def test_no_wine_texts_on_windows(builder, wine):
+    assert not [n for n in listing(builder.build("windows", wine) / "licenses") if n.startswith("wine")]
+
+
+def test_innoextract_licence_names_its_libraries():
+    """The Linux program has them built in, and its folder in the archive has no texts."""
+    text = (ROOT / "licenses" / "innoextract.txt").read_text(encoding="utf-8")
+    for word in ("Daniel Scharrer", "Boost Software License", "Julian R Seward", "Jean-loup Gailly", "liblzma"):
+        assert word in text
+
+
+def test_ddraw_base_goes_with_cncddraw(builder, wine):
+    game = replace(wine, family_config=OVERRIDE)
+    res = builder.build("linux", game, ["wine", "cncddraw"]) / "res"
+    assert (res / "fixes" / "ddraw.base.ini").read_bytes() == b"[ddraw]\n"
+    assert not (builder.build("linux", wine, ["wine"]) / "res" / "fixes" / "ddraw.base.ini").exists()
+
+
+def test_registry_fragments(builder, wine):
+    game = replace(wine, family_config={"dir": "MDM", "reg": ["player.reg", "own.reg"]})
+    builder.game(game)
+    put(builder.games / "demo" / "fixes" / "own.reg", b"own <dir>")
+    fixes = builder.build("linux", game, ["wine"]) / "res" / "fixes"
+    assert (fixes / "player.reg").read_bytes() == b'@="C:\\\\MDM\\\\player.dll"\r\n'
+    assert (fixes / "own.reg").read_bytes() == b"own <dir>"
+    put(builder.games / "demo" / "fixes" / "player.reg", b"the game's")
+    assert (builder.build("linux", game, ["wine"]) / "res" / "fixes" / "player.reg").read_bytes() == b"the game's"
+    with pytest.raises(SystemExit, match="gone.reg"):
+        builder.build("linux", replace(game, family_config={"dir": "MDM", "reg": ["gone.reg"]}), ["wine"])
+
+
+def test_wow64cpu_on_macos(builder, wine):
+    game = replace(wine, family_config={"dir": "D", "wow64cpu": True})
+    lib = put(builder.runtimes["wine"] / "lib/wine/x86_64-windows/wow64cpu.dll", b"wine's")
+    with pytest.raises(SystemExit, match="wow64cpu.dll"):
+        builder.build("macos", game, ["wine"], shims=builder.shims)
+    with pytest.raises(SystemExit, match="wow64cpu.dll"):
+        builder.build("macos", game, ["wine"])
+    put(builder.shims / "wow64cpu" / "wow64cpu.dll", b"ours")
+    builder.commands.clear()
+    package = builder.build("macos", game, ["wine"], shims=builder.shims)
+    res = resources(package, "macos")
+    folder = res / "runtime" / "lib" / "wine" / "x86_64-windows"
+    assert (folder / "wow64cpu.dll").read_bytes() == b"ours"
+    assert (folder / "wow64cpu.dll.orig").read_bytes() == b"wine's"
+    assert (res / "shims" / "wow64cpu.dll").read_bytes() == b"ours"
+    assert (package / "licenses" / "wow64cpu.txt").read_bytes() == b"lgpl"
+    assert "families/wine/wow64cpu" in (package / "licenses" / "SOURCES.txt").read_text(encoding="utf-8")
+    assert builder.commands[0][1] == listing(builder.out)  # before signing
+    assert lib.read_bytes() == b"wine's"
+    lib.unlink()
+    with pytest.raises(SystemExit, match="wow64cpu.dll"):
+        builder.build("macos", game, ["wine"], shims=builder.shims)
+
+
+@pytest.mark.parametrize("system, on", [("linux", True), ("windows", True), ("macos", False)])
+def test_no_wow64cpu_elsewhere(builder, wine, system, on):
+    put(builder.runtimes["wine"] / "lib/wine/x86_64-windows/wow64cpu.dll", b"wine's")
+    put(builder.shims / "wow64cpu" / "wow64cpu.dll", b"ours")
+    game = replace(wine, family_config={"dir": "D", "wow64cpu": on})
+    package = builder.build(system, game, ["wine"], shims=builder.shims)
+    assert not [p for p in package.rglob("*") if p.is_file() and p.read_bytes() in (b"ours", b"lgpl")]
+
+
+def test_unknown_game(builder, capsys):
+    with pytest.raises(SystemExit) as e:
+        build_package.main(["--game", "nope", "--system", "linux", "--launcher", "x", "--out", "y"])
+    assert e.value.code == 2 and "nope" in capsys.readouterr().err
 
 
 def test_every_runtime_has_a_source():
@@ -294,8 +418,8 @@ def test_readme(builder, system, said):
     assert (system == "macos") == ("xattr" in text)
 
 
-def test_rosetta_is_named_for_wine_games(builder):
-    package = builder.build("macos", replace(DEMO, family="wine"), ["wine"])
+def test_rosetta_is_named_for_wine_games(builder, wine):
+    package = builder.build("macos", wine, ["wine"])
     assert "softwareupdate --install-rosetta" in (package / "README.txt").read_text(encoding="utf-8")
 
 

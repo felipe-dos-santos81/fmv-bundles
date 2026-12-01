@@ -39,7 +39,8 @@ def translocated():
     return system() == "macos" and "/AppTranslocation/" in sys.executable
 
 
-def runtime_program(res, name):
-    if system() == "macos":
+def runtime_program(res, name, target=None):
+    target = target or system()
+    if target == "macos":
         return res / "runtime" / "Contents" / "MacOS" / name
-    return res / "runtime" / (f"{name}.exe" if system() == "windows" else name)
+    return res / "runtime" / (f"{name}.exe" if target == "windows" else name)

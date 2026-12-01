@@ -1,8 +1,8 @@
 """Put a game's package together from the frozen launcher, its runtimes, its DLLs and games/<id>."""
 import argparse
 import json
+import os
 import plistlib
-import re
 import shutil
 import subprocess
 import sys
@@ -13,9 +13,11 @@ from pathlib import Path
 
 import make_icon
 from fmvrun.game import SYSTEMS, load_game
+from fmvrun.paths import runtime_program
 
 ROOT = Path(__file__).resolve().parent.parent
-GAMES, LICENSES, RUNTIMES = ROOT / "games", ROOT / "licenses", ROOT / "runtimes.json"
+GAMES, FAMILIES = ROOT / "games", ROOT / "families"
+LICENSES, RUNTIMES = ROOT / "licenses", ROOT / "runtimes.json"
 
 # Where the source of each runtime is; the GPL and the LGPL ask for it.
 SOURCES = {
@@ -70,13 +72,20 @@ def short_name(game):
     return game.state_name.removesuffix(" (fmv-bundles)")
 
 
-def needed_runtimes(game):
-    needed = [] if game.family == "native" else [game.family]
+def uses_cncddraw(game):
+    config = game.family_config
+    targets = [Path(path).name.lower() for path in config.get("dlls", {}).values()]
+    return "ddraw.dll" in targets or "ddraw" in config.get("overrides", "")
+
+
+def needed_runtimes(game, system):
+    direct = game.family == "native" or (game.family, system) == ("wine", "windows")
+    needed = [] if direct else [game.family]
     if any(form.form == "gog-installer" for form in game.inputs):
         needed.append("innoextract")
     if any("unshield" in step for form in game.inputs for step in form.assemble):
         needed.append("unshield")
-    if "cncddraw" in game.family_config or "ddraw" in game.family_config.get("overrides", ""):
+    if uses_cncddraw(game):
         needed.append("cncddraw")
     return needed
 
@@ -116,6 +125,45 @@ def copy_launcher(game, system, launcher, package):
     return package / "res"
 
 
+def check_programs(runtimes, system, res):
+    """Stop if a program is not where fmvrun starts it."""
+    for name in runtimes:
+        if FOLDERS[name] == "tools":
+            program = res / "tools" / (f"{name}.exe" if system == "windows" else name)
+        elif name == "wine":
+            program = res / "runtime" / "bin" / "wine"
+        elif FOLDERS[name] == "runtime":
+            program = runtime_program(res, name, system)
+        else:
+            continue
+        if not program.is_file() or system != "windows" and not os.access(program, os.X_OK):
+            sys.exit(f"--runtime {name}: no program, or it is not executable: {program.relative_to(res)}")
+
+
+def copy_shared_fixes(game, res):
+    """Add the Wine family's files that the game names and does not have itself."""
+    names = [*game.family_config.get("reg", []), *(["ddraw.base.ini"] if uses_cncddraw(game) else [])]
+    for name in names:
+        if (res / "fixes" / name).is_file():
+            continue
+        if not (FAMILIES / "wine" / name).is_file():
+            sys.exit(f"{game.id} needs {name}, which neither its fixes nor families/wine has")
+        data = (FAMILIES / "wine" / name).read_bytes()
+        (res / "fixes" / name).write_bytes(data.replace(b"<dir>", game.family_config["dir"].encode()))
+
+
+def replace_wow64cpu(shims, res):
+    built = shims / "wow64cpu" / "wow64cpu.dll" if shims else None
+    wine = res / "runtime" / "lib" / "wine" / "x86_64-windows" / "wow64cpu.dll"
+    for file in (built, wine):
+        if file is None or not file.is_file():
+            sys.exit(f"wow64cpu.dll is missing: {file or '--shims is not given'}")
+    wine.rename(wine.with_name("wow64cpu.dll.orig"))
+    (res / "shims").mkdir(exist_ok=True)
+    for target in (wine, res / "shims" / "wow64cpu.dll"):
+        shutil.copy(built, target)
+
+
 def copy_shims(game, shims, res):
     built = sorted((shims / game.id).glob("*.dll")) if shims else []
     for dll in built:
@@ -127,31 +175,33 @@ def copy_shims(game, shims, res):
     return [dll.name for dll in built]
 
 
-def write_licenses(game, system, runtimes, built, folder):
+def write_licenses(game, system, runtimes, built, wow64cpu, folder):
     folder.mkdir()
     shutil.copy(ROOT / "LICENSE", folder / "fmv-bundles.txt")
     for text in (GAMES / game.id / "fixes").rglob("*LICENSE*"):
         shutil.copy(text, folder)
-    names = ["python", "pillow", "pyinstaller"]
+    names = ["python", "pillow", "pyinstaller", *runtimes]
     if system == "linux":
         names.append("gcc-runtime")
+    if "wine" in runtimes:
+        names.append(f"wine-{system}")  # of the libraries in that build
     if built:
         names.append("mingw-w64-runtime")
     if {"wsjrplay.dll", "dinput8.dll"} & set(built):
         names.append("pl_mpeg")
     for name in names:
+        if not (LICENSES / f"{name}.txt").is_file():
+            sys.exit(f"no licence text: licenses/{name}.txt")
         shutil.copy(LICENSES / f"{name}.txt", folder)
-    for name, runtime in runtimes.items():
-        if (LICENSES / f"{name}.txt").exists():
-            shutil.copy(LICENSES / f"{name}.txt", folder)
-        elif not any(re.match("copying|licen[cs]e", p.name, re.I) for p in runtime.rglob("*")):
-            sys.exit(f"no licence text of {name}")
     pinned = json.loads(RUNTIMES.read_text(encoding="utf-8")) if runtimes else {}
     lines = ["The programs in this package that fmv-bundles did not write, and their source code."]
     for name in runtimes:
         url = pinned.get(name, {}).get(system, {}).get("url", "built by fmv-bundles from the source")
         lines += ["", f"{name} ({FOLDERS[name]})", f"  taken from: {url}",
                   *(f"  source: {source}" for source in SOURCES[name])]
+    if wow64cpu:
+        shutil.copy(FAMILIES / "wine" / "wow64cpu" / "LICENSE", folder / "wow64cpu.txt")
+        lines += ["", "wow64cpu.dll (Wine's, changed)", "  source: families/wine/wow64cpu in the fmv-bundles repository"]
     lines += ["", "Licence texts are here and, for some programs, in their own folders."]
     (folder / "SOURCES.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -195,10 +245,13 @@ def make_zip(package, archive):
 
 
 def build(game, system, runtimes, shims, launcher, out):
-    for name in needed_runtimes(game):
+    if system == "macos" and not on_macos():
+        sys.exit("a macOS package can only be made on macOS, which signs and archives it")
+    for name in needed_runtimes(game, system):
         if name not in runtimes or not runtimes[name].is_dir():
             sys.exit(f"{game.id} needs --runtime {name}=DIR")
-    runtimes = {name: runtimes[name] for name in needed_runtimes(game)}
+    runtimes = {name: runtimes[name] for name in needed_runtimes(game, system)}
+    wow64cpu = system == "macos" and game.family_config.get("wow64cpu", False)
     package = out / f"{short_name(game)}-{system}"
     if package.exists():
         shutil.rmtree(package)
@@ -207,20 +260,22 @@ def build(game, system, runtimes, shims, launcher, out):
     res.mkdir(exist_ok=True)
     shutil.copy(GAMES / game.id / "game.json", res)
     shutil.copytree(GAMES / game.id / "fixes", res / "fixes", ignore=shutil.ignore_patterns("__pycache__", "*.orig"))
+    copy_shared_fixes(game, res)
     for name, folder in runtimes.items():
         copy_tree(folder, res / FOLDERS[name])
+    check_programs(runtimes, system, res)
     built = copy_shims(game, shims, res)
-    write_licenses(game, system, runtimes, built, package / "licenses")
+    if wow64cpu:
+        replace_wow64cpu(shims, res)
+    write_licenses(game, system, runtimes, built, wow64cpu, package / "licenses")
     write_texts(game, system, package)
     if system == "windows":
         make_zip(package, out / f"{package.name}.zip")
     elif system == "linux":
         make_tar(package, out / f"{package.name}.tar.xz")
-    elif on_macos():
+    else:
         sign(res.parents[1])
         ditto(package, out / f"{package.name}.zip")
-    else:
-        print("not on macOS: the app is not signed and there is no archive", file=sys.stderr)
 
 
 def _runtime(text):
@@ -232,10 +287,10 @@ def _runtime(text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--game", required=True, metavar="ID")
+    parser.add_argument("--game", required=True, choices=sorted(f.parent.name for f in GAMES.glob("*/game.json")))
     parser.add_argument("--system", required=True, choices=sorted(SYSTEMS))
     parser.add_argument("--runtime", action="append", default=[], type=_runtime, metavar="NAME=DIR")
-    parser.add_argument("--shims", type=Path, metavar="DIR", help="holds <id>/*.dll")
+    parser.add_argument("--shims", type=Path, metavar="DIR", help="holds <id>/*.dll and wow64cpu/wow64cpu.dll")
     parser.add_argument("--launcher", required=True, type=Path, help="what fmvrun.spec made: a folder or .app")
     parser.add_argument("--out", required=True, type=Path, metavar="DIR")
     args = parser.parse_args(argv)
