@@ -2,6 +2,9 @@ import configparser
 import json
 import os
 import subprocess
+import sys
+import time
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,11 +13,10 @@ import pytest
 from conftest import GAME, put, sha
 
 from fmvrun import dialog, paths
-from fmvrun import prepare as prepare_module
 from fmvrun.__main__ import main
 from fmvrun.families import GameNotStarted, wine
 from fmvrun.game import FileCheck, InputForm
-from fmvrun.prepare import Prepared, prepare
+from fmvrun.prepare import prepare
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the fake Wine is a shell script")
 
@@ -48,6 +50,9 @@ if [ "$1" = wineboot ]; then
   ln -s / "$WINEPREFIX/dosdevices/d:"
   ln -s /dev/null "$WINEPREFIX/dosdevices/d::"
   echo wine > "$WINEPREFIX/drive_c/windows/system32/wow64cpu.dll"
+  tries=0
+  while [ -n "$FAKE_WAIT" ] && [ ! -e "$FAKE_WAIT" ] && [ $tries -lt 200 ]; do sleep 0.05; tries=$((tries + 1)); done
+  touch "$WINEPREFIX/system.reg"
 fi
 exit 0
 """
@@ -62,7 +67,8 @@ def package(env, monkeypatch, tmp_path):
     monkeypatch.setenv("FMVRUN_RESOURCES", str(env.res))
     monkeypatch.setenv("FMVRUN_NO_DIALOG", "1")
     monkeypatch.setenv("FMVRUN_MESSAGE_FILE", str(tmp_path / "messages"))
-    monkeypatch.delenv("FAKE_FAIL", raising=False)
+    for name in ("FAKE_FAIL", "FAKE_WAIT"):
+        monkeypatch.delenv(name, raising=False)
     (env.game_dir / "A.EXE").unlink()
     put(env.game_dir / "MDM" / "MDM.exe", b"OLD!")
     put(env.game_dir / "MDM" / "STATE.INI", b"state")
@@ -131,6 +137,99 @@ def test_the_prefix_is_made_once(package):
     assert programs(package)[before:] == ["wine MDM.exe", "wineserver -w"]
 
 
+def change_fragment(package):
+    put(package.res / "fixes" / "game.reg", b"other contents")
+
+
+def change_list(package):
+    put(package.res / "fixes" / "other.reg", b"")
+    use(package, configured(reg=["game.reg", "other.reg"]))
+
+
+def change_wine(package):
+    put(package.res / "runtime/share/wine/wine.inf", b"another version")
+
+
+def forget(package):
+    (package.bottle / ".fmv-ready").write_bytes(b"\xff")
+
+
+@pytest.mark.parametrize("change", [change_fragment, change_list, change_wine, forget])
+def test_a_prefix_made_from_something_else_is_made_again(package, change):
+    put(package.res / "runtime/share/wine/wine.inf", b"version")
+    run(package)
+    put(package.bottle / "leftover", b"")
+    change(package)
+    run(package)
+    assert programs(package).count("wine wineboot -i") == 2 and not (package.bottle / "leftover").exists()
+    run(package)
+    assert programs(package).count("wine wineboot -i") == 2
+
+
+def test_other_changes_keep_the_prefix(package):
+    run(package)
+    use(package, configured(overrides="ddraw=n,b"))
+    put(package.res / "shims" / "player.dll", b"newer")
+    run(package)
+    assert programs(package).count("wine wineboot -i") == 1
+
+
+@contextmanager
+def started(tmp_path):
+    with subprocess.Popen([sys.executable, "-m", "fmvrun"], cwd=tmp_path, stderr=subprocess.DEVNULL) as launcher:
+        try:
+            yield launcher
+        finally:
+            launcher.kill()
+
+
+def wait_for_call(package, number):
+    end = time.monotonic() + 20
+    while len(package.calls()) < number:
+        assert time.monotonic() < end
+        time.sleep(0.02)
+
+
+linux_only = pytest.mark.skipif(sys.platform != "linux", reason="the launcher runs as on Linux")
+
+
+@linux_only
+def test_two_launches_at_once(package, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_WAIT", str(tmp_path / "go"))
+    with started(tmp_path) as first:
+        wait_for_call(package, 1)
+        with started(tmp_path) as second:
+            assert second.wait(20) == 3
+        assert "Demo Game is already starting or running." in package.messages()
+        assert programs(package) == ["wine wineboot -i"]
+        put(tmp_path / "go", b"")
+        assert first.wait(20) == 0
+    assert programs(package) == [*setup_calls(package), "wine MDM.exe", "wineserver -w"]
+    assert {"dosdevices", "drive_c", "system.reg", ".fmv-ready"} <= set(os.listdir(package.bottle))
+
+
+@linux_only
+def test_a_killed_launcher_is_followed_by_a_new_prefix(package, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_WAIT", str(tmp_path / "go"))
+    with started(tmp_path) as first:
+        wait_for_call(package, 1)
+        first.kill()
+    monkeypatch.delenv("FAKE_WAIT")
+    run(package)
+    put(tmp_path / "go", b"")  # ends the wineboot that stayed behind
+    assert programs(package)[:3] == ["wine wineboot -i", "wineserver -k", "wine wineboot -i"]
+
+
+@pytest.mark.parametrize("name", ["WINEARCH", "WINEDLLPATH"])
+def test_the_players_wine_settings_are_not_passed_on(package, monkeypatch, name):
+    monkeypatch.setenv(name, "player's")
+    for program in ("wine", "wineserver"):
+        file = package.res / "runtime/bin" / program
+        file.write_text(file.read_text().replace('echo "output of $1"', f'echo "${{{name}-unset}}"'))
+    run(package)
+    assert set((package.state / "Demo (fmv-bundles).log").read_text().split()) == {"unset"}
+
+
 def test_only_what_is_configured(package):
     use(package, replace(WINE, family_config={"dir": "MDM", "exe": "MDM.exe"}))
     run(package)
@@ -143,7 +242,8 @@ def test_only_what_is_configured(package):
 def test_an_unfinished_prefix_is_made_again(package, tmp_path):
     put(package.bottle / "leftover", b"")
     run(package)
-    assert programs(package)[0] == "wine wineboot -i"
+    # what still runs in the old prefix would write into the new one
+    assert programs(package)[:2] == ["wineserver -k", "wine wineboot -i"]
     assert not (package.bottle / "leftover").exists()
 
 
@@ -160,10 +260,14 @@ def unfinished(bottle, outside):
     return [folder / "KEEP.SAV" for folder in (outside, work / "MDM", work / "cd")]
 
 
+def delete(package, bottle):
+    wine._delete_bottle(bottle, {"WINEPREFIX": str(bottle)}, str(package.res / "runtime/bin/wineserver"))
+
+
 def test_deleting_a_prefix_follows_no_link(package, tmp_path):
     saves = unfinished(package.bottle, tmp_path / "outside")
     modes = [(f.parent.stat().st_mode, f.stat().st_mode) for f in saves]
-    wine._delete_bottle(package.bottle)
+    delete(package, package.bottle)
     assert not package.bottle.exists()
     assert [f.read_bytes() for f in saves] == [b"save"] * 3
     assert [(f.parent.stat().st_mode, f.stat().st_mode) for f in saves] == modes
@@ -173,8 +277,18 @@ def test_a_linked_prefix_loses_only_the_link(package, tmp_path):
     save = put(tmp_path / "other" / "drive_c" / "KEEP.SAV", b"save")
     package.state.mkdir(parents=True)
     package.bottle.symlink_to(tmp_path / "other")
-    wine._delete_bottle(package.bottle)
+    delete(package, package.bottle)
     assert not package.bottle.is_symlink() and save.read_bytes() == b"save"
+    assert package.calls() == []  # wineserver -k would end the games of the other prefix
+
+
+def test_a_state_folder_that_links_to_another_one_is_refused(package, tmp_path):
+    save = put(tmp_path / "Black Dahlia" / "bottle" / "drive_c" / "KEEP.SAV", b"save")
+    package.state.parent.mkdir(parents=True)
+    package.state.symlink_to(tmp_path / "Black Dahlia")
+    assert main([]) == 4
+    assert str(save.parents[1]) in package.messages()
+    assert save.read_bytes() == b"save" and package.calls() == []
 
 
 @pytest.mark.parametrize("name", ["Demo", "Demo (fmv-bundles) 2", "(fmv-bundles)", "Demo(fmv-bundles)"])
@@ -201,7 +315,8 @@ def test_a_setup_that_fails(package, monkeypatch, program):
 def test_a_missing_wineserver(package):
     (package.res / "runtime/bin/wineserver").unlink()
     assert main([]) == 4
-    assert str(package.res / "runtime/bin/wineserver") in package.messages()
+    assert main([]) == 4  # with the prefix that the first launch began
+    assert package.messages().count(str(package.res / "runtime/bin/wineserver")) >= 2
     assert not (package.bottle / ".fmv-ready").exists()
 
 
@@ -364,6 +479,21 @@ def test_ddraw_ini_with_lines_of_the_game(package):
     assert ddraw(package, width="800", noactivateapp="true") == {**SHARED, "width": "800", "noactivateapp": "true"}
 
 
+@pytest.mark.parametrize("text", [
+    "[ddraw]\nwindowed=false\nfullscreen=true\ndevmode=false\n",
+    "[ddraw]\nWindowed=false\nFULLSCREEN = true\nDevMode=false\n",
+    "[DDraw]\nwindowed=false\nfullscreen=true\ndevmode=false\n",
+    "[MDM]\nwindowed=false\nfullscreen=true\ndevmode=false\n",  # cnc-ddraw prefers the section of the program
+    "[DEFAULT]\nwindowed=false\nfullscreen=true\ndevmode=false\n",
+])
+def test_a_game_cannot_leave_the_window_or_lock_the_mouse(package, text):
+    put(package.res / "fixes" / "ddraw.ini", text.encode())
+    assert ddraw(package) == SHARED
+    lines = (package.state / "work/MDM/ddraw.ini").read_text().lower().split()
+    assert sorted(line for line in lines if line.startswith(("windowed", "fullscreen", "devmode"))) == [
+        "devmode=true", "fullscreen=false", "windowed=true"]
+
+
 def test_fullscreen_does_not_stay(package):
     ddraw(package)
     (package.state / "work/MDM/ddraw.ini").write_text("[ddraw]\nfullscreen=true\n")
@@ -453,6 +583,23 @@ def test_one_notice_at_the_first_launch(package, monkeypatch, notices):
     dialog.notify_preparing.cache_clear()
     run(package)
     assert len(notices) == 1
+
+
+@pytest.mark.parametrize("options", [["--prepare-only"], ["--print-command"]])
+def test_no_notice_without_a_launch(package, monkeypatch, notices, options):
+    on(monkeypatch, "linux")
+    monkeypatch.delenv("FMVRUN_NO_DIALOG", raising=False)
+    assert main(options) == 0
+    assert notices == []
+
+
+def test_no_notice_for_a_wrong_edition(package, monkeypatch, notices):
+    on(monkeypatch, "linux")
+    monkeypatch.delenv("FMVRUN_NO_DIALOG", raising=False)
+    monkeypatch.setattr("fmvrun.__main__.alert", lambda title, message: None)
+    put(package.game_dir / "MDM" / "MDM.exe", b"BAD!")  # found while the hashes are checked
+    assert main([]) == 2
+    assert notices == []
 
 
 def test_notice_while_only_the_prefix_is_made(package, monkeypatch, notices):

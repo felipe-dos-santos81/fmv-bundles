@@ -1,4 +1,4 @@
-"""Exit codes: 0 done, 2 no game or wrong edition, 3 cannot prepare, 4 the game did not start."""
+"""Exit codes: 0 done, 2 no game or wrong edition, 3 cannot prepare or already running, 4 the game did not start."""
 import argparse
 import contextlib
 import io
@@ -13,7 +13,8 @@ from pathlib import Path
 from fmvrun.dialog import alert, notify_preparing
 from fmvrun.families import GameNotStarted, scummvm, wine
 from fmvrun.game import NoGameFound, WrongEdition, load_game, message_for
-from fmvrun.paths import package_dir, resource_dir, system, translocated
+from fmvrun.lock import Locked, locked
+from fmvrun.paths import package_dir, resource_dir, state_dir, system, translocated
 from fmvrun.prepare import CannotPrepare, PatchFailed, prepare
 
 FAMILIES = {"scummvm": scummvm, "wine": wine}
@@ -116,6 +117,19 @@ def _launch(p, launch):
         raise GameNotStarted(f"The game did not start: {program.name} ended with status {status}.\n\nLog:\n{log_path}")
 
 
+def _prepare_and_launch(game, args):
+    launching = not (args.prepare_only or args.print_command)
+    res = resource_dir()
+    with contextlib.redirect_stdout(sys.stderr):  # a patch script may print
+        p = prepare(game, package_dir() / "game", res, _progress,
+                    (lambda: notify_preparing(game.name)) if launching else None)
+    launch = FAMILIES[game.family].command(p, res)
+    if args.print_command:
+        print(json.dumps(launch.argv))
+    elif launching:
+        _launch(p, launch)
+
+
 def main(argv=None):
     with contextlib.redirect_stderr(_LenientStream(sys.stderr)):
         return _run(argv)
@@ -135,21 +149,13 @@ def _run(argv):
         else:
             game = load_game(resource_dir() / "game.json")
             title = game.name
-
-            def progress(line):
-                _progress(line)
-                notify_preparing(title)
-
-            with contextlib.redirect_stdout(sys.stderr):  # a patch script may print
-                p = prepare(game, package_dir() / "game", resource_dir(), progress)
-            launch = FAMILIES[game.family].command(p, resource_dir())
-            if args.print_command:
-                print(json.dumps(launch.argv))
-            elif not args.prepare_only:
-                _launch(p, launch)
+            with locked(state_dir(game.state_name)):
+                _prepare_and_launch(game, args)
             return 0
     except (NoGameFound, WrongEdition) as e:
         code, message = 2, message_for(e, game)
+    except Locked:
+        code, message = 3, f"{title} is already starting or running."
     except GameNotStarted as e:
         code, message = 4, str(e)
     except (CannotPrepare, PatchFailed) as e:

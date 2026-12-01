@@ -325,7 +325,8 @@ def _record(game, found, state):
     part.replace(state / "prepared.json")
 
 
-def prepare(game: Game, game_dir: Path, res: Path, progress: Callable[[str], None]) -> Prepared:
+def prepare(game: Game, game_dir: Path, res: Path, progress: Callable[[str], None],
+            on_build: Callable[[], None] | None = None) -> Prepared:
     state = state_dir(game.state_name)
     with _writing(state):
         _recover(state)
@@ -335,6 +336,8 @@ def prepare(game: Game, game_dir: Path, res: Path, progress: Callable[[str], Non
         with _writing(state):
             state.mkdir(parents=True, exist_ok=True)
             if _needs_copy(game, found.form):
+                if on_build:
+                    on_build()
                 _build(game, found, state, res, progress)
             _record(game, found, state)
     work = state / "work" if _needs_copy(game, found.form) else found.root

@@ -73,13 +73,13 @@ Files get the spelling of `identify`, else the disc's. A folder adds to what ear
 | `dir` | The game's folder in the working copy, and its name on `C:`. Always copied, never linked |
 | `exe` | The program, started in `C:\<dir>` |
 | `overrides` | Optional. `WINEDLLOVERRIDES` of the game. Those against Wine's own prompts (`mscoree,mshtml=;winemenubuilder.exe=`) are always added |
-| `reg` | Optional. Registry files in the game's `fixes` folder, imported once into a new prefix by the 64-bit `regedit`: write 32-bit classes under `HKEY_LOCAL_MACHINE\Software\Classes\Wow6432Node` |
-| `dlls` | Optional. Object: file in `shims` to its path in the working copy. Copied at every launch. `ddraw.dll` gets a `ddraw.ini` beside it: `fixes/ddraw.base.ini` (`families/wine`), overridden by the lines of the game's own `fixes/ddraw.ini`, if any |
+| `reg` | Optional. Registry files in the game's `fixes` folder, imported into a new prefix; a change makes the prefix again. They are imported by the 64-bit `regedit`: write 32-bit classes under `HKEY_LOCAL_MACHINE\Software\Classes\Wow6432Node` |
+| `dlls` | Optional. Object: file in `shims` to its path in the working copy. Copied at every launch. `ddraw.dll` gets a `ddraw.ini` beside it: `fixes/ddraw.base.ini` (`families/wine`), overridden by the lines of the game's own `fixes/ddraw.ini`, if any (not `windowed`, `fullscreen` and `devmode`). Written at every launch |
 | `cd` | Optional. Folder of the working copy that becomes drive `D:` |
 | `cd_label` | Optional. Volume label of `D:` |
 | `wait_wineserver` | Optional. Wait at the end until Wine has closed |
 | `wow64cpu` | Optional. On macOS, put `shims/wow64cpu.dll` into the prefix |
 
-The prefix is `bottle` in the state folder. It is made at the first launch and is disposable: one that was not finished is deleted and made again. Saves and settings must lie in the working copy, under `writable`; what a game keeps in the prefix itself (`C:\users`, the registry) lasts only as long as the prefix. None of the six Wine games keeps its saves there.
+The prefix is `bottle` in the state folder. It is made at the first launch and is disposable: one that was not finished, or that was made from other registry files or another Wine, is deleted and made again. Saves and settings must lie in the working copy, under `writable`; what a game keeps in the prefix itself (`C:\users`, the registry) lasts only as long as the prefix. None of the six Wine games keeps its saves there.
 
 `families/wine/wsjrplay.reg` is the template for the games that use `wsjrplay.dll`: copy it to the game's `fixes` and replace `<dir>`.
