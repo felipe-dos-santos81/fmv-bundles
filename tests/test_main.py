@@ -1,3 +1,4 @@
+import ctypes
 import json
 import os
 import subprocess
@@ -91,21 +92,98 @@ def test_as_a_module_writes_nothing_into_the_package(package, tmp_path):
     assert (tree(package.res), tree(package.game_dir)) == before
 
 
-def test_failure_of_the_game_itself_is_not_an_error(package):
-    runtime(package, "exit 9")
-    assert main([]) == 0
-    assert package.messages() == ""
+def use_launch(package, monkeypatch, *after, before=()):
+    launch = Launch([str(package.res / "runtime" / "scummvm")], {"EXTRA": "value"}, package.state.parent,
+                    list(before), list(after))
+    monkeypatch.setitem(main_module.FAMILIES, "scummvm", type("F", (), {"command": lambda p, res: launch}))
+
+
+AFTER = ["/bin/sh", "-c", "echo after $EXTRA"]
+
+
+def log(package):
+    return (package.state / "Demo-Game.log").read_text()
 
 
 def test_launch_steps(package, monkeypatch):
     done = []
     runtime(package, 'echo "$EXTRA"')
-    launch = Launch([str(package.res / "runtime" / "scummvm")], {"EXTRA": "value"}, package.state.parent,
-                    [lambda: done.append("before")], [["/bin/sh", "-c", "echo after $EXTRA"]])
-    monkeypatch.setitem(main_module.FAMILIES, "scummvm", type("F", (), {"command": lambda p, res: launch}))
+    use_launch(package, monkeypatch, AFTER, before=[lambda: done.append("before")])
     assert main([]) == 0
     assert done == ["before"]
-    assert (package.state / "Demo-Game.log").read_text() == "value\nafter value\n"
+    assert log(package) == "value\nafter value\n"
+
+
+@pytest.mark.parametrize("code, status", [("exit 127", "127"), ("kill -9 $$", "-9")])
+def test_runtime_that_fails_at_once(package, monkeypatch, code, status):
+    runtime(package, f"echo missing library; {code}")
+    use_launch(package, monkeypatch, AFTER)
+    assert main([]) == 4
+    assert "did not start" in package.messages() and f"status {status}" in package.messages()
+    assert str(package.state / "Demo-Game.log") in package.messages()
+    assert log(package) == "missing library\nafter value\n"
+
+
+def test_runtime_that_fails_later_is_not_an_error(package, monkeypatch):
+    monkeypatch.setattr(main_module, "EARLY_EXIT_SECONDS", 0)
+    runtime(package, "exit 9")
+    use_launch(package, monkeypatch, AFTER)
+    assert main([]) == 0
+    assert package.messages() == ""
+    assert log(package) == "after value\n"
+
+
+def test_early_exit_limit():
+    assert main_module.EARLY_EXIT_SECONDS == 10
+
+
+def test_failing_after_steps_are_only_logged(package, monkeypatch):
+    runtime(package, "echo played")
+    use_launch(package, monkeypatch, ["/no/such/program"], ["/bin/sh", "-c", "exit 5"], AFTER)
+    assert main([]) == 0
+    assert package.messages() == ""
+    lines = log(package).splitlines()
+    assert (lines[0], lines[-1]) == ("played", "after value") and "/no/such/program" in lines[1]
+
+
+class BrokenStream:
+    def write(self, text):
+        raise OSError(28, "No space left on device")
+
+    flush = write
+
+
+def test_broken_stderr_does_not_stop_the_game(package, monkeypatch):
+    package.script(FAKE_PATCH + "print('patched')\n")
+    monkeypatch.setattr(sys, "stderr", BrokenStream())
+    runtime(package, "exit 0")
+    assert main([]) == 0
+    assert package.messages() == ""
+
+
+def test_broken_stderr_does_not_hide_an_error(package, monkeypatch):
+    monkeypatch.setattr(main_module, "prepare", lambda *a: 1 / 0)
+    monkeypatch.setattr(sys, "stderr", BrokenStream())
+    assert main([]) == 3
+    assert "division by zero" in package.messages()
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="no /dev/full")
+def test_exit_code_with_a_full_stderr(package, tmp_path):
+    runtime(package, "exit 0")
+    with open("/dev/full", "w") as full:
+        assert subprocess.run([sys.executable, "-m", "fmvrun"], cwd=tmp_path, stderr=full).returncode == 0
+        (package.game_dir / "A.EXE").unlink()
+        assert subprocess.run([sys.executable, "-m", "fmvrun"], cwd=tmp_path, stderr=full).returncode == 2
+    assert "A.EXE" in package.messages()
+
+
+@pytest.mark.parametrize("stderr", [None, "normal"])
+def test_no_progress_on_stdout(package, monkeypatch, capsys, stderr):
+    if stderr is None:
+        monkeypatch.setattr(sys, "stderr", None)
+    assert main(["--prepare-only"]) == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_no_game(package):
@@ -207,12 +285,33 @@ def test_self_test(package):
     assert "unknown file format" in package.messages()
 
 
-@pytest.mark.parametrize("before, after", [("/orig", "/orig"), (None, None)])
-def test_runtime_does_not_get_the_libraries_of_the_frozen_launcher(package, monkeypatch, before, after):
+@pytest.mark.parametrize("original, received", [("/orig", "/orig"), (None, "unset")])
+def test_runtime_does_not_get_the_libraries_of_the_frozen_launcher(package, monkeypatch, original, received):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setenv("LD_LIBRARY_PATH", "/launcher")
     monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
-    if before:
-        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", before)
-    main(["--prepare-only"])
-    assert os.environ.get("LD_LIBRARY_PATH") == after
+    if original:
+        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", original)
+    runtime(package, 'echo "${LD_LIBRARY_PATH-unset} ${LD_LIBRARY_PATH_ORIG-unset}"')
+    assert main([]) == 0
+    assert log(package) == f"{received} unset\n"
+
+
+def test_runtime_gets_the_library_path_of_an_unfrozen_launcher(package, monkeypatch):
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/mine")
+    runtime(package, 'echo "$LD_LIBRARY_PATH"')
+    assert main([]) == 0
+    assert log(package) == "/mine\n"
+
+
+@pytest.mark.parametrize("system, frozen, expected", [
+    ("windows", True, [None]), ("windows", False, []), ("linux", True, [])])
+def test_dll_directory_is_reset_before_the_runtime_starts(package, monkeypatch, system, frozen, expected):
+    calls = []
+    kernel32 = type("K", (), {"SetDllDirectoryW": staticmethod(calls.append)})
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"kernel32": kernel32}), raising=False)
+    monkeypatch.setattr(main_module, "system", lambda: system)
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    runtime(package, "exit 0")
+    assert main(["--prepare-only"]) == 0 and calls == []  # the launcher may still need its own libraries
+    assert main([]) == 0 and calls == expected

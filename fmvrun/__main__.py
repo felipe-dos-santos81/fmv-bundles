@@ -1,19 +1,24 @@
+"""Exit codes: 0 done, 2 no game or wrong edition, 3 cannot prepare, 4 the game did not start."""
 import argparse
 import contextlib
+import io
 import json
 import os
 import subprocess
 import sys
+import time
 import traceback
 from pathlib import Path
 
 from fmvrun.dialog import alert
 from fmvrun.families import scummvm
 from fmvrun.game import NoGameFound, WrongEdition, load_game, message_for
-from fmvrun.paths import package_dir, resource_dir, translocated
+from fmvrun.paths import package_dir, resource_dir, system, translocated
 from fmvrun.prepare import CannotPrepare, PatchFailed, prepare
 
 FAMILIES = {"scummvm": scummvm}
+
+EARLY_EXIT_SECONDS = 10  # a game that fails later was running
 
 TRANSLOCATED = """\
 macOS started this app from a temporary copy, so it cannot see the game folder beside it.
@@ -22,10 +27,24 @@ Run this in Terminal, with the path of the folder that you unpacked, and start t
 xattr -dr com.apple.quarantine <folder>"""
 
 
-class RuntimeMissing(Exception):
-    def __init__(self, program, reason):
-        super().__init__(f"The program that runs the game could not be started:\n{program}\n\n{reason}\n\n"
-                         "Unpack the package again.")
+class GameNotStarted(Exception):
+    pass
+
+
+class _LenientStream(io.TextIOBase):
+    """Drops what the stream cannot take: a broken stderr must not stop the game or hide an alert."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        with contextlib.suppress(OSError, ValueError, AttributeError):  # AttributeError: there is no stream
+            self._stream.write(text)
+        return len(text)
+
+    def flush(self):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            self._stream.flush()
 
 
 class _Parser(argparse.ArgumentParser):
@@ -65,22 +84,48 @@ def _progress(line):
     print(line, file=sys.stderr)
 
 
+def _reset_dll_directory():
+    """PyInstaller points it at the launcher's libraries, and programs that the launcher starts inherit it."""
+    if system() == "windows" and getattr(sys, "frozen", False):
+        import ctypes
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
+
+
 def _launch(p, launch):
     program = Path(launch.argv[0])
     if not program.is_file():
-        raise RuntimeMissing(program, "It is missing.")
+        raise GameNotStarted(f"The program that runs the game is missing:\n{program}\n\nUnpack the package again.")
     for step in launch.before:
         step()
-    with (p.state / f"{p.game.state_name}.log").open("wb") as log:
-        for argv in [launch.argv, *launch.after]:
+    _reset_dll_directory()
+    log_path = p.state / f"{p.game.state_name}.log"
+    with log_path.open("wb", buffering=0) as log:
+        def run(argv):
+            return subprocess.run(argv, cwd=launch.cwd, env={**os.environ, **launch.env}, check=False,
+                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT).returncode
+
+        started = time.monotonic()
+        try:
+            status = run(launch.argv)
+        except OSError as e:
+            raise GameNotStarted(f"The program that runs the game could not be started:\n{program}\n\n{e}") from e
+        early = time.monotonic() - started < EARLY_EXIT_SECONDS
+        for argv in launch.after:
             try:
-                subprocess.run(argv, cwd=launch.cwd, env={**os.environ, **launch.env}, check=False,
-                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+                run(argv)
             except OSError as e:
-                raise RuntimeMissing(argv[0], e) from e
+                with contextlib.suppress(OSError):
+                    log.write(f"{argv[0]}: {e}\n".encode(errors="backslashreplace"))
+    if status and early:
+        raise GameNotStarted(f"The game did not start: {program.name} ended with status {status}.\n\nLog:\n{log_path}")
 
 
 def main(argv=None):
+    with contextlib.redirect_stderr(_LenientStream(sys.stderr)):
+        return _run(argv)
+
+
+def _run(argv):
     title = "fmvrun"
     game = None
     _restore_library_path()
@@ -104,7 +149,7 @@ def main(argv=None):
             return 0
     except (NoGameFound, WrongEdition) as e:
         code, message = 2, message_for(e, game)
-    except RuntimeMissing as e:
+    except GameNotStarted as e:
         code, message = 4, str(e)
     except (CannotPrepare, PatchFailed) as e:
         code, message = 3, str(e)
@@ -118,4 +163,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    sys.stderr = _LenientStream(sys.stderr)  # Python flushes it at exit; a failure would change the exit code
+    sys.exit(code)
