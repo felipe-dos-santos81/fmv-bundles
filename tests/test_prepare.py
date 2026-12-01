@@ -54,14 +54,14 @@ def test_patch_applied_and_source_untouched(env):
 def test_marker_contents(env):
     run(env)
     assert json.loads((env.state / "prepared.json").read_text()) == {
-        "manifest_version": 1, "source": str(env.game_dir), "input": ["folder", "installed folder"],
-        "discs": {}, "image_sizes": {}}
+        "manifest_version": 1, "fixes": prepare_module._fixes_digest(env.res), "source": str(env.game_dir),
+        "input": ["folder", "installed folder"], "discs": {}, "image_sizes": {}}
 
 
 def test_second_launch_does_nothing(env, monkeypatch):
     first = run(env)
     before = (first.work / "A.EXE").stat().st_mtime_ns
-    monkeypatch.setattr(hashlib, "sha256", lambda *a: pytest.fail("hashed"))
+    monkeypatch.setattr(prepare_module, "find_input", lambda *a, **k: pytest.fail("looked for the game again"))
     monkeypatch.setattr(prepare_module, "link_tree", lambda *a: pytest.fail("rebuilt"))
     assert run(env) == first
     assert (first.work / "A.EXE").stat().st_mtime_ns == before
@@ -149,8 +149,8 @@ def test_recorded_discs_are_not_opened_again(env, monkeypatch):
     game = replace(PLAIN, inputs=[form])
     put(env.state / "work" / "x", b"")
     put(env.state / "prepared.json", json.dumps(
-        {"manifest_version": 1, "source": str(env.game_dir), "input": ["images", "disc image"],
-         "discs": {"DEMO1": str(disc)}, "image_sizes": {str(disc): 4}}).encode())
+        {"manifest_version": 1, "fixes": prepare_module._fixes_digest(env.res), "source": str(env.game_dir),
+         "input": ["images", "disc image"], "discs": {"DEMO1": str(disc)}, "image_sizes": {str(disc): 4}}).encode())
     monkeypatch.setattr(prepare_module, "find_input", lambda *a, **k: pytest.fail("opened again"))
     assert run(env, game).discs == {"DEMO1": disc}
     disc.unlink()
@@ -166,6 +166,62 @@ def test_newer_manifest_rebuilds_and_keeps_writable(env):
     p = run(env, replace(GAME, manifest_version=2))
     assert contents(p.work) == {"A.EXE": b"NEW2", "A.EXE.orig": b"OLD!", "DATA/MOVIE.AVI": b"movie", "SAVE.SAV": b"mine"}
     assert not (env.state / "work.old").exists()
+
+
+def change_patch(res):
+    put(res / "fixes" / "patch.py", b"import sys; open(sys.argv[1] + '/A.EXE', 'wb').write(b'NEW2')")
+
+
+@pytest.mark.parametrize("change", [
+    change_patch,
+    lambda res: put(res / "game.json", b"{ }"),
+    lambda res: put(res / "fixes" / "sub" / "new.ini", b""),
+    lambda res: (res / "fixes" / "data.ini").unlink(),
+    lambda res: (res / "fixes" / "data.ini").rename(res / "fixes" / "other.ini"),
+])
+def test_changed_fixes_rebuild_and_keep_writable(env, change):
+    put(env.res / "game.json", b"{}")
+    put(env.res / "fixes" / "data.ini", b"1")
+    work = run(env).work
+    put(work / "SAVE.SAV", b"mine")
+    put(work / "temp.txt", b"not writable")
+    change(env.res)
+    p = run(env)
+    assert (p.work / "SAVE.SAV").read_bytes() == b"mine" and not (p.work / "temp.txt").exists()
+    assert (p.work / "A.EXE").read_bytes() == (b"NEW2" if change is change_patch else b"NEW!")
+    put(p.work / "temp.txt", b"")
+    assert (run(env).work / "temp.txt").exists()
+
+
+def test_a_marker_without_the_fixes_means_redo(env):  # of an older launcher
+    put(run(env).work / "SAVE.SAV", b"mine")
+    marker = env.state / "prepared.json"
+    data = json.loads(marker.read_text())
+    del data["fixes"]
+    put(marker, json.dumps(data).encode())
+    put(env.state / "work" / "temp.txt", b"")
+    assert contents(run(env).work).keys() == {"A.EXE", "A.EXE.orig", "DATA/MOVIE.AVI", "SAVE.SAV"}
+    assert "fixes" in json.loads(marker.read_text())
+
+
+def test_files_that_a_launch_may_create_are_not_fixes(env, monkeypatch):
+    run(env)
+    for name in ("__pycache__/patch.cpython-312.pyc", "sub/__pycache__/x.pyc", ".DS_Store"):
+        put(env.res / "fixes" / name, b"x")
+    for name in ("runtime/x", "shims/x.dll", "tools/x"):
+        put(env.res / name, b"x")
+    monkeypatch.setattr(prepare_module, "link_tree", lambda *a: pytest.fail("rebuilt"))
+    run(env)
+
+
+def test_failed_rebuild_for_new_fixes_is_tried_again(env):
+    put(run(env).work / "SAVE.SAV", b"mine")
+    env.script("raise SystemExit('broken')")
+    with pytest.raises(PatchFailed):
+        run(env)
+    change_patch(env.res)
+    p = run(env)
+    assert (p.work / "A.EXE").read_bytes() == b"NEW2" and (p.work / "SAVE.SAV").read_bytes() == b"mine"
 
 
 def test_kept_files_replace_the_players_in_any_case(env):

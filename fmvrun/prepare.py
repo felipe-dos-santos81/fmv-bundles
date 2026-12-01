@@ -386,14 +386,23 @@ def _needs_copy(game, form):
     return bool(game.patches or _copied(game) or form.assemble or form.form != "folder")
 
 
-def _recorded(game, state):
+def _fixes_digest(res):
+    """Of game.json and the fixes, without what a launch or the system may add to them."""
+    files = {file.relative_to(res).as_posix(): file
+             for file in [res / "game.json", *(res / "fixes").rglob("*")] if file.is_file()}
+    sources = [[rel, hashlib.sha256(file.read_bytes()).hexdigest()] for rel, file in sorted(files.items())
+               if not any(part.startswith((".", "__pycache__")) for part in rel.split("/"))]
+    return hashlib.sha256(json.dumps(sources).encode()).hexdigest()
+
+
+def _recorded(game, state, fixes):
     """The input of the last complete prepare, if it still holds."""
     try:
         data = json.loads((state / "prepared.json").read_text(encoding="utf-8"))
         form = next(f for f in game.inputs if [f.form, f.label] == data["input"])
         found = Found(form, Path(data["source"]), {label: Path(path) for label, path in data["discs"].items()},
                       data["image_sizes"])
-        if (data["manifest_version"] == game.manifest_version and unchanged(found)
+        if (data["manifest_version"] == game.manifest_version and data["fixes"] == fixes and unchanged(found)
                 and (not _needs_copy(game, form) or (state / "work").is_dir())):
             return found
     except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
@@ -401,10 +410,10 @@ def _recorded(game, state):
     return None
 
 
-def _record(game, found, state):
+def _record(game, found, state, fixes):
     part = state / "prepared.json.tmp"
     part.write_text(json.dumps({
-        "manifest_version": game.manifest_version, "source": str(found.root),
+        "manifest_version": game.manifest_version, "fixes": fixes, "source": str(found.root),
         "input": [found.form.form, found.form.label],
         "discs": {label: str(path) for label, path in found.discs.items()},
         "image_sizes": found.image_sizes}), encoding="utf-8")
@@ -416,7 +425,8 @@ def prepare(game: Game, game_dir: Path, res: Path, progress: Callable[[str], Non
     state = state_dir(game.state_name)
     with _writing(state):
         _recover(state)
-    found = _recorded(game, state)
+    fixes = _fixes_digest(res)
+    found = _recorded(game, state, fixes)
     if found is None:
         found = find_input(game, game_dir.absolute(), progress=progress)
         with _writing(state):
@@ -425,6 +435,6 @@ def prepare(game: Game, game_dir: Path, res: Path, progress: Callable[[str], Non
                 if on_build:
                     on_build()
                 _build(game, found, state, res, progress)
-            _record(game, found, state)
+            _record(game, found, state, fixes)
     work = state / "work" if _needs_copy(game, found.form) else found.root
     return Prepared(game, state, work, found.root, found.discs)
