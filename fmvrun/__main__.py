@@ -1,4 +1,4 @@
-"""Exit codes: 0 done, 2 no game or wrong edition, 3 cannot prepare, 4 the game did not start."""
+"""Exit codes: 0 done, 2 no game or wrong edition, 3 cannot prepare or already running, 4 the game did not start."""
 import argparse
 import contextlib
 import io
@@ -10,14 +10,15 @@ import time
 import traceback
 from pathlib import Path
 
-from fmvrun.dialog import alert
-from fmvrun.families import dosbox, scummvm
+from fmvrun.dialog import alert, notify_preparing
+from fmvrun.families import GameNotStarted, dosbox, scummvm, wine
 from fmvrun.game import NoGameFound, WrongEdition, load_game, message_for
-from fmvrun.paths import package_dir, resource_dir, translocated
+from fmvrun.lock import Locked, locked
+from fmvrun.paths import package_dir, resource_dir, state_dir, translocated
 from fmvrun.prepare import CannotPrepare, PatchFailed, prepare
 from fmvrun.programs import default_dll_directory, restore_library_path
 
-FAMILIES = {"dosbox": dosbox, "scummvm": scummvm}
+FAMILIES = {"dosbox": dosbox, "scummvm": scummvm, "wine": wine}
 
 EARLY_EXIT_SECONDS = 10  # a game that fails later was running
 
@@ -26,10 +27,6 @@ macOS started this app from a temporary copy, so it cannot see the game folder b
 
 Run this in Terminal, with the path of the folder that you unpacked, and start the app again:
 xattr -dr com.apple.quarantine <folder>"""
-
-
-class GameNotStarted(Exception):
-    pass
 
 
 class _LenientStream(io.TextIOBase):
@@ -78,10 +75,11 @@ def _launch(p, launch):
     program = Path(launch.argv[0])
     if not program.is_file():
         raise GameNotStarted(f"The program that runs the game is missing:\n{program}\n\nUnpack the package again.")
+    log_path = p.state / f"{p.game.state_name}.log"
+    log_path.write_bytes(b"")  # the steps may append to it
     for step in launch.before:
         step()
-    log_path = p.state / f"{p.game.state_name}.log"
-    with default_dll_directory(), log_path.open("wb", buffering=0) as log:
+    with default_dll_directory(), log_path.open("ab", buffering=0) as log:
         def run(argv):
             return subprocess.run(argv, cwd=launch.cwd, env={**os.environ, **launch.env}, check=False,
                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT).returncode
@@ -100,6 +98,19 @@ def _launch(p, launch):
                     log.write(f"{argv[0]}: {e}\n".encode(errors="backslashreplace"))
     if status and early:
         raise GameNotStarted(f"The game did not start: {program.name} ended with status {status}.\n\nLog:\n{log_path}")
+
+
+def _prepare_and_launch(game, args):
+    launching = not (args.prepare_only or args.print_command)
+    res = resource_dir()
+    with contextlib.redirect_stdout(sys.stderr):  # a patch script may print
+        p = prepare(game, package_dir() / "game", res, _progress,
+                    (lambda: notify_preparing(game.name)) if launching else None)
+    launch = FAMILIES[game.family].command(p, res)
+    if args.print_command:
+        print(json.dumps(launch.argv))
+    elif launching:
+        _launch(p, launch)
 
 
 def main(argv=None):
@@ -121,16 +132,13 @@ def _run(argv):
         else:
             game = load_game(resource_dir() / "game.json")
             title = game.name
-            with contextlib.redirect_stdout(sys.stderr):  # a patch script may print
-                p = prepare(game, package_dir() / "game", resource_dir(), _progress)
-            launch = FAMILIES[game.family].command(p, resource_dir())
-            if args.print_command:
-                print(json.dumps(launch.argv))
-            elif not args.prepare_only:
-                _launch(p, launch)
+            with locked(state_dir(game.state_name)):
+                _prepare_and_launch(game, args)
             return 0
     except (NoGameFound, WrongEdition) as e:
         code, message = 2, message_for(e, game)
+    except Locked:
+        code, message = 3, f"{title} is already starting or running."
     except GameNotStarted as e:
         code, message = 4, str(e)
     except (CannotPrepare, PatchFailed) as e:

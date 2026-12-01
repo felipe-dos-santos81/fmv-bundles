@@ -13,6 +13,7 @@ from fmvrun import game as game_module
 from fmvrun import paths, programs
 from fmvrun.__main__ import main
 from fmvrun.families import Launch
+from fmvrun.lock import Locked, locked
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the fake runtime is a shell script")
 
@@ -316,3 +317,46 @@ def test_dll_directory_is_reset_while_the_runtime_runs(package, monkeypatch, sys
     runtime(package, "exit 0")
     assert main(["--prepare-only"]) == 0 and calls == []  # the launcher may still need its own libraries
     assert main([]) == 0 and calls == expected
+
+
+@pytest.mark.parametrize("options", [[], ["--prepare-only"], ["--print-command"]])
+def test_a_held_lock_refuses_and_touches_nothing(package, capsys, options):
+    runtime(package, "exit 0")
+    put(package.state / "work.tmp" / "half", b"")  # what a running prepare has made
+    put(package.state / "Demo-Game.log", b"of the running game")
+    with locked(package.state):
+        before = tree(package.state)
+        assert main(options) == 3
+        assert tree(package.state) == before
+    assert "Demo Game is already starting or running." in package.messages()
+    assert capsys.readouterr().out == ""
+    assert main(options) == 0
+
+
+def test_the_lock_is_held_until_the_after_steps_end(package, monkeypatch):
+    refused = []
+
+    def probe():
+        with pytest.raises(Locked), locked(package.state):
+            pass
+        refused.append(True)
+    runtime(package, "exit 0")
+    use_launch(package, monkeypatch, ["probe"], before=[probe])
+    real = subprocess.run
+
+    def run(argv, **kwargs):
+        return probe() if argv == ["probe"] else real(argv, **kwargs)
+    monkeypatch.setattr(main_module.subprocess, "run", lambda argv, **k: run(argv, **k) or real(["true"]))
+    assert main([]) == 0
+    assert len(refused) == 2
+    with locked(package.state):
+        pass
+
+
+def test_what_the_game_leaves_behind_does_not_hold_the_lock(package, tmp_path):
+    runtime(package, f"sleep 60 & echo $! > '{tmp_path}/pid'")
+    try:
+        assert main([]) == 0
+        assert main(["--prepare-only"]) == 0
+    finally:
+        os.kill(int((tmp_path / "pid").read_text()), 9)

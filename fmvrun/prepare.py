@@ -303,6 +303,11 @@ def _writable(root, patterns) -> Iterator[str]:
                 yield rel
 
 
+def _copied(game):
+    """What is never linked. A Wine game writes into its own folder."""
+    return [*game.writable, *([game.family_config["dir"]] if game.family == "wine" else [])]
+
+
 def _make_real(path):
     if path.is_symlink() or path.stat().st_nlink > 1:
         with tempfile.TemporaryDirectory(dir=path.parent) as aside:
@@ -340,12 +345,12 @@ def _fill_and_swap(game, found, state, res, progress):
     progress("Preparing the game files")
     new.mkdir()
     if found.form.form == "folder":
-        link_tree(found.root, new, game.writable, _spelling(game, found.form))
+        link_tree(found.root, new, _copied(game), _spelling(game, found.form))
     for step in found.form.assemble:
         _run_step(game, step, found, new, res, progress)
     for patch in game.patches:
         run_patch(res / "fixes" / patch["script"], inside(new, patch["dir"]), patch["files"])
-    for rel in list(_writable(new, game.writable)):
+    for rel in list(_writable(new, _copied(game))):
         _make_real(new / rel)
     if work.is_dir():
         _keep_writable(work, new, game.writable, _patched(game))
@@ -369,7 +374,7 @@ def _recover(state):
 
 
 def _needs_copy(game, form):
-    return bool(game.patches or game.writable or form.assemble or form.form != "folder")
+    return bool(game.patches or _copied(game) or form.assemble or form.form != "folder")
 
 
 def _recorded(game, state):
@@ -397,7 +402,8 @@ def _record(game, found, state):
     part.replace(state / "prepared.json")
 
 
-def prepare(game: Game, game_dir: Path, res: Path, progress: Callable[[str], None]) -> Prepared:
+def prepare(game: Game, game_dir: Path, res: Path, progress: Callable[[str], None],
+            on_build: Callable[[], None] | None = None) -> Prepared:
     state = state_dir(game.state_name)
     with _writing(state):
         _recover(state)
@@ -407,6 +413,8 @@ def prepare(game: Game, game_dir: Path, res: Path, progress: Callable[[str], Non
         with _writing(state):
             state.mkdir(parents=True, exist_ok=True)
             if _needs_copy(game, found.form):
+                if on_build:
+                    on_build()
                 _build(game, found, state, res, progress)
             _record(game, found, state)
     work = state / "work" if _needs_copy(game, found.form) else found.root
