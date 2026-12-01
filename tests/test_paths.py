@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -118,3 +119,69 @@ def test_osascript_gets_text_as_arguments(monkeypatch):
     cmd = calls[0]
     assert cmd[0] == "osascript" and cmd[-2:] == ["T", 'evil" & quit "x']
     assert 'evil' not in " ".join(cmd[:-2])
+
+
+@pytest.fixture
+def dialog_programs(monkeypatch, tmp_path):
+    """make(name, shell code) puts a fake dialog program on the PATH; calls() lists what was started."""
+    if os.name == "nt":
+        pytest.skip("the fake programs are shell scripts")
+    log = tmp_path / "calls"
+    monkeypatch.delenv("FMVRUN_NO_DIALOG", raising=False)
+    monkeypatch.setattr(dialog, "system", lambda: "linux")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    (tmp_path / "bin").mkdir()
+
+    def make(name, code):
+        program = tmp_path / "bin" / name
+        program.write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n{code}\n')
+        program.chmod(0o755)
+
+    return make, lambda: log.read_text().splitlines()
+
+
+def test_zenity_does_not_read_the_text_as_markup(dialog_programs):
+    make, calls = dialog_programs
+    make("zenity", "exit 0")
+    dialog.alert("T", "Tom & <Jerry>")
+    assert calls() == ["zenity --error --no-markup --title T --text Tom & <Jerry>"]
+
+
+@pytest.mark.parametrize("code", [0, 1, 5])  # pressed OK, closed, timed out
+def test_dialog_that_was_shown_is_the_only_one(dialog_programs, code):
+    make, calls = dialog_programs
+    make("zenity", f"echo 'Gtk-WARNING: No known accent' >&2; exit {code}")
+    make("kdialog", "exit 0")
+    dialog.alert("T", "m")
+    assert [c.split()[0] for c in calls()] == ["zenity"]
+
+
+@pytest.mark.parametrize("code", [
+    "echo 'Gtk-WARNING **: Failed to open display' >&2; exit 1",  # zenity 4.0.1
+    "echo 'error while loading shared libraries' >&2; exit 127",
+    "kill -6 $$"])
+def test_next_dialog_program_when_one_cannot_show(dialog_programs, code):
+    make, calls = dialog_programs
+    make("zenity", code)
+    make("kdialog", "exit 0")
+    make("xmessage", "exit 0")
+    dialog.alert("T", "m")
+    assert [c.split()[0] for c in calls()] == ["zenity", "kdialog"]
+
+
+def test_next_dialog_program_when_one_does_not_start(dialog_programs, tmp_path):
+    make, calls = dialog_programs
+    make("zenity", "")
+    (tmp_path / "bin" / "zenity").write_text("#!/no/such/shell\n")
+    make("xmessage", "exit 0")
+    dialog.alert("T", "m")
+    assert calls() == ["xmessage m"]
+
+
+def test_dialog_programs_complain_in_english(dialog_programs, monkeypatch):
+    make, calls = dialog_programs
+    monkeypatch.setenv("LANGUAGE", "pt_BR")
+    make("zenity", '[ "$LANGUAGE" = en ] && echo "cannot open display" >&2; exit 1')
+    make("kdialog", "exit 0")
+    dialog.alert("T", "m")
+    assert len(calls()) == 2

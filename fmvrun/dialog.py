@@ -8,6 +8,16 @@ from .paths import system
 _MAC_SCRIPT = "on run argv\ndisplay alert (item 1 of argv) message (item 2 of argv)\nend run"
 
 
+def _shown(cmd):
+    """Whether a dialog program showed its dialog, also when the player closed it or it timed out (1, 5)."""
+    try:
+        # zenity returns 1 without a display too, and says so in the player's language
+        done = subprocess.run(cmd, stderr=subprocess.PIPE, env={**os.environ, "LANGUAGE": "en"}, check=False)
+    except OSError:
+        return False
+    return done.returncode == 0 or done.returncode in (1, 5) and b"display" not in done.stderr.lower()
+
+
 def _show(title, message):
     s = system()
     if s == "macos":
@@ -16,11 +26,10 @@ def _show(title, message):
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, message, title, 0x10)
     else:
-        for cmd in (["zenity", "--error", "--title", title, "--text", message],
+        for cmd in (["zenity", "--error", "--no-markup", "--title", title, "--text", message],
                     ["kdialog", "--error", message, "--title", title],
                     ["xmessage", message]):
-            if shutil.which(cmd[0]):
-                subprocess.run(cmd, check=False)
+            if shutil.which(cmd[0]) and _shown(cmd):
                 return
 
 
