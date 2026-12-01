@@ -231,7 +231,9 @@ class _Images:
         try:
             yield
         except OSError as e:
-            self.unread.append(f"{path.name}: {e.strerror or e}")
+            line = f"{e.filename or path.name}: {e.strerror or e}"
+            if line not in self.unread:
+                self.unread.append(line)
 
     def close(self):
         for disc in (d for discs in self._discs.values() for d in discs):
@@ -298,9 +300,13 @@ def _locate_discs(form, root, listings, images, hashes, progress):
 
 def _locate(form, root, listings, images, hashes, progress):
     """The input's items, in the order of form.identify (None: not there), its discs and the sizes of their images."""
-    if form.form == "images":
-        return _locate_discs(form, root, listings, images, hashes, progress)
-    return [_in_folder(root, check.path, listings) for check in form.identify], {}, {}
+    items = [None] * len(form.identify)
+    with images.skipping(root):
+        if form.form == "images":
+            return _locate_discs(form, root, listings, images, hashes, progress)
+        for n, check in enumerate(form.identify):
+            items[n] = _in_folder(root, check.path, listings)
+    return items, {}, {}
 
 
 def _shown(check):
@@ -339,9 +345,16 @@ def _find_input(game, game_dir, hashes, progress, images):
 
     def levels():
         yield game_dir
-        folders = _folders(game_dir, listings)
+        folders = []
+        with images.skipping(game_dir):
+            folders = _folders(game_dir, listings)
         if len(folders) == 1:
             yield folders[0]
+
+    def differs(check, item):
+        with images.skipping(Path(check.path)):
+            return "hash" if _hash_differs(check, item, progress) else None
+        return "unreadable"
 
     failures = []
     for root in levels():
@@ -351,7 +364,7 @@ def _find_input(game, game_dir, hashes, progress, images):
             wrong = _differences(pairs)
             matched = len(pairs) - len(wrong)
             if not wrong and hashes:
-                wrong = next(([(_shown(c), "hash")] for c, i in pairs if _hash_differs(c, i, progress)), [])
+                wrong = next(([(_shown(c), reason)] for c, i in pairs if (reason := differs(c, i))), [])
             if not wrong:
                 return Found(form, root, discs, sizes)
             present = sum(i is not None for i in items)
@@ -380,11 +393,12 @@ _REASONS = {
     "size": "has another size",
     "hash": "has other contents",
     "incomplete": "is cut off: the image is incomplete",
+    "unreadable": "could not be read",
 }
 
 
 def message_for(err: Exception, game: Game) -> str:
-    unread = "\n\nImages and folders that could not be read:\n" + "\n".join(err.unread) if getattr(err, "unread", ()) else ""
+    unread = "\n\nFiles and folders that could not be read:\n" + "\n".join(err.unread) if getattr(err, "unread", ()) else ""
     if isinstance(err, NoGameFound):
         labels = "; ".join(form.label for form in game.inputs)
         return (f"No files of {game.name} were found in:\n{err.game_dir}\n\n"
