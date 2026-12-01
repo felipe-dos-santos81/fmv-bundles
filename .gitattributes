@@ -1,0 +1,2 @@
+# The same bytes on every system: checkouts on Windows would convert line ends otherwise.
+* -text

@@ -1,0 +1,306 @@
+name: build
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      game:
+        description: The id of a game, or all
+        default: all
+permissions:
+  contents: read
+concurrency:
+  # The event is in the name so that a run started by hand on a tag cannot replace its release.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
+env:
+  # Before 26.2, pip builds with the first one; since 25.3, also with the second one.
+  PIP_CONSTRAINT: constraints.txt
+  PIP_BUILD_CONSTRAINT: constraints.txt
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[dev]'
+      - run: python tools/check_no_game_data.py
+      - run: pytest -q
+
+  matrix:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      cells: ${{ steps.list.outputs.cells }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - id: list
+        env:
+          GAME: ${{ inputs.game || 'all' }}
+        run: |
+          cells=$(python tools/list_games.py --game "$GAME")
+          echo "cells=$cells" | tee -a "$GITHUB_OUTPUT"
+
+  # This job and the next four run only if a cell names their artifact in "built", or the runtime that they check.
+  scummvm-linux:
+    needs: matrix
+    if: contains(needs.matrix.outputs.cells, '"scummvm-linux"')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      IMAGE: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: source
+        run: jq -r '.scummvm.source | "sha256=\(.sha256)", "url=\(.url)"' runtimes.json >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/scummvm-linux.tar
+          key: scummvm-linux-${{ env.IMAGE }}-${{ steps.source.outputs.sha256 }}-${{ hashFiles('tools/*_scummvm_linux.sh', '.github/workflows/build.yml') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          URL: ${{ steps.source.outputs.url }}
+        run: |
+          python3 tools/fetch_runtime.py scummvm source build/source/scummvm
+          tar -cf build/source.tar -C build/source scummvm
+          mkdir build/scummvm
+          # shellcheck disable=SC2016 # for the shell of the container
+          docker run --rm -e OWNER="$(id -u):$(id -g)" -e URL -v "$PWD:/repo:ro" -v "$PWD/build/scummvm:/out" "$IMAGE" bash -euc '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends $(/repo/tools/build_scummvm_linux.sh --packages)
+            /repo/tools/build_scummvm_linux.sh /repo/build/source.tar /out "$URL"
+            chown -R "$OWNER" /out'
+          tar -cf build/scummvm-linux.tar -C build/scummvm .
+      - run: |
+          mkdir -p build/check
+          tar -xf build/scummvm-linux.tar -C build/check
+          # shellcheck disable=SC2016 # for the shell of the container
+          docker run --rm -v "$PWD/tools:/tools:ro" -v "$PWD/build/check:/out:ro" "$IMAGE" bash -euc '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends $(/tools/check_scummvm_linux.sh --packages)
+            /tools/check_scummvm_linux.sh /out'
+      # A tar, because artifacts lose the modes of their files.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scummvm-linux
+          path: build/scummvm-linux.tar
+          if-no-files-found: error
+
+  innoextract-macos:
+    needs: matrix
+    if: contains(needs.matrix.outputs.cells, '"innoextract-macos"')
+    # Homebrew's static libraries need the macOS that they were made for, or a newer one.
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: |
+          python tools/fetch_runtime.py innoextract source build/source/innoextract
+          tar -cf build/source.tar -C build/source innoextract
+      - run: brew install boost xz cmake
+      - run: tools/build_innoextract_macos.sh build/source.tar build/innoextract
+      - run: tar -cf build/innoextract-macos.tar -C build/innoextract .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: innoextract-macos
+          path: build/innoextract-macos.tar
+          if-no-files-found: error
+
+  shims:
+    needs: matrix
+    if: contains(needs.matrix.outputs.cells, '"shims"')
+    runs-on: ubuntu-24.04 # its compiler was compared with the bundles' DLLs
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc-mingw-w64-i686
+      - run: sh tools/build_shims.sh build/shims
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shims
+          path: build/shims
+          if-no-files-found: error
+
+  wow64cpu:
+    needs: matrix
+    if: contains(needs.matrix.outputs.cells, '"wow64cpu"')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tools/fetch_runtime.py wine-source source build/wine
+      - run: |
+          mkdir build/wow64cpu
+          # fedora:44: its compiler makes the code of the DLL that was tested.
+          docker run --rm -e OWNER="$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$PWD/build/wow64cpu:/out" \
+            fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e bash -euc '
+            dnf install -y -q mingw64-gcc
+            sh /repo/families/wine/wow64cpu/build.sh /repo/build/wine /out/wow64cpu.dll
+            chown "$OWNER" /out/wow64cpu.dll'
+          printf 'Wine builtin DLL\0' | cmp -n 17 -i 0:64 - build/wow64cpu/wow64cpu.dll
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wow64cpu
+          path: build/wow64cpu/wow64cpu.dll
+          if-no-files-found: error
+
+  dosbox-conf:
+    needs: matrix
+    if: contains(needs.matrix.outputs.cells, '"dosbox"')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          python3 tools/fetch_runtime.py dosbox linux build/dosbox
+          mkdir build/config
+          XDG_CONFIG_HOME="$PWD/build/config" build/dosbox/dosbox --printconf
+          python3 tools/check_dosbox_conf.py build/config/dosbox/dosbox-staging.conf
+
+  package:
+    name: package ${{ matrix.system }} ${{ matrix.game }}
+    needs: [matrix, scummvm-linux, innoextract-macos, shims, wow64cpu, dosbox-conf]
+    # Skipped jobs are no failure: no cell needs them.
+    if: >-
+      !cancelled() && needs.matrix.result == 'success' && needs.matrix.outputs.cells != '[]'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.cells) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      GAME: ${{ matrix.game }}
+      SYSTEM: ${{ matrix.system }}
+      NAME: ${{ matrix.name }}
+      RUNTIMES: ${{ join(matrix.runtimes, ' ') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e . pyinstaller
+      - if: contains(matrix.built, 'scummvm-linux')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scummvm-linux
+          path: build/built
+      - if: contains(matrix.built, 'innoextract-macos')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: innoextract-macos
+          path: build/built
+      - if: contains(matrix.built, 'shims')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shims
+          path: build/shims
+      - if: contains(matrix.built, 'wow64cpu')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wow64cpu
+          path: build/shims/wow64cpu
+      - name: Build the launcher
+        run: |
+          mkdir -p build
+          if [ "$SYSTEM" = windows ]; then
+            python tools/make_icon.py "$NAME" build/icon.ico
+            export FMVRUN_ICON=build/icon.ico
+          fi
+          python -m PyInstaller --noconfirm fmvrun.spec
+      - name: Build the package
+        run: |
+          launcher=dist/fmvrun
+          if [ "$SYSTEM" = macos ]; then launcher=dist/fmvrun.app; fi
+          options=()
+          for name in $RUNTIMES; do
+            folder=build/runtime/$name
+            if [ -f "build/built/$name-$SYSTEM.tar" ]; then
+              mkdir -p "$folder"
+              tar -xf "build/built/$name-$SYSTEM.tar" -C "$folder"
+            else
+              python tools/fetch_runtime.py "$name" "$SYSTEM" "$folder"
+            fi
+            options+=(--runtime "$name=$folder")
+          done
+          python tools/build_package.py --game "$GAME" --system "$SYSTEM" --launcher "$launcher" \
+            --shims build/shims --out build/out "${options[@]}"
+      - name: Install what players of the Linux package must have
+        if: contains(matrix.built, 'scummvm-linux')
+        run: |
+          sudo apt-get update -qq
+          # shellcheck disable=SC2046 # a list of packages
+          sudo apt-get install -y -qq --no-install-recommends $(tools/check_scummvm_linux.sh --packages)
+      - name: Smoke test
+        run: python tools/smoke_test.py "$GAME" "$SYSTEM" build/out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.system }}-${{ matrix.game }}
+          path: |
+            build/out/*.zip
+            build/out/*.tar.xz
+          compression-level: 0 # they are archives
+          if-no-files-found: error
+
+  release:
+    needs: [matrix, package]
+    # Without a status function the skipped jobs before package would skip this one too.
+    if: >-
+      !cancelled() && needs.package.result == 'success'
+      && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Check the files
+        env:
+          CELLS: ${{ needs.matrix.outputs.cells }}
+        run: |
+          ls -l dist
+          test "$(find dist -type f | wc -l)" -eq "$(jq length <<<"$CELLS")"
+          test -z "$(find dist -type f -size +2147483647c)" # GitHub takes less than 2 GiB
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
