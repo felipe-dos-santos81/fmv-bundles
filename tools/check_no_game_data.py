@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 
 BLOCKED = {".exe", ".dll", ".iso", ".bin", ".cue", ".gjd", ".rl", ".000", ".mpg", ".avi",
-           ".pff", ".nmv", ".sav", ".pat", ".map", ".icns"}
+           ".pff", ".nmv", ".sav", ".pat", ".map", ".icns", ".vmd", ".rbt", ".smk", ".grv", ".vdx",
+           ".ogg", ".mp3", ".wav", ".xmv", ".img"}
 MAX_BYTES = 2_000_000
 
 

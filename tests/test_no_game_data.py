@@ -21,8 +21,10 @@ def run_check(repo):
     return subprocess.run([sys.executable, str(CHECK)], cwd=repo, capture_output=True, text=True)
 
 
-def test_blocks_game_extension(tmp_repo):
-    (tmp_repo / "x.GJD").write_bytes(b"1"); git_add(tmp_repo)
+@pytest.mark.parametrize("name", ["x.GJD", "x.vmd", "x.rbt", "x.smk", "x.grv", "x.vdx", "x.ogg", "x.mp3", "x.wav",
+                                  "x.XMV", "x.img"])
+def test_blocks_game_extension(tmp_repo, name):
+    (tmp_repo / name).write_bytes(b"1"); git_add(tmp_repo)
     assert run_check(tmp_repo).returncode == 1
 
 
