@@ -221,7 +221,6 @@ OVERRIDE = {"dir": "D", "overrides": "ddraw=n,b"}
     ("linux", "wine", {}, {"wine": "runtime"}),
     ("macos", "wine", {}, {"wine": "runtime"}),
     ("windows", "wine", {}, {}),
-    ("linux", "native", {}, {}),
     ("linux", "dosbox", {"inputs": [FOLDER, GOG]}, {"dosbox": "runtime", "innoextract": "tools"}),
     ("windows", "dosbox", {"inputs": [FOLDER, GOG]}, {"dosbox": "runtime", "innoextract": "tools"}),
     ("linux", "dosbox", {"inputs": [UNSHIELD]}, {"dosbox": "runtime", "unshield": "tools"}),
@@ -284,6 +283,24 @@ def test_shims(builder, wine):
     assert "mingw-w64-runtime.txt" in listing(package / "licenses")
     with pytest.raises(SystemExit, match="player.dll"):
         builder.build("linux", game, ["wine"])
+
+
+def test_a_wine_game_on_windows(builder, wine):
+    for name in ("dinput.dll", "wsjrplay.dll"):
+        put(builder.shims / "demo" / name, name.encode())
+    put(builder.shims / "wow64cpu" / "wow64cpu.dll", b"ours")
+    game = replace(wine, family_config={"dir": "D", "reg": ["player.reg", "own.reg"], "wow64cpu": True, "dlls": {
+        "dinput.dll": "D/dinput.dll", "wsjrplay.dll": "D/wsjrplay.dll", "cncddraw.dll": "D/ddraw.dll"}})
+    builder.game(game)
+    put(builder.games / "demo" / "fixes" / "own.reg", b"")
+    package = builder.build("windows", game, ["cncddraw"], shims=builder.shims)
+    res = package / "res"
+    assert {p.name for p in (res / "shims").glob("*.dll")} == {"dinput.dll", "wsjrplay.dll", "cncddraw.dll"}
+    assert not (res / "runtime").exists()
+    # a player who opens one would redirect other programs to a DLL that is not there
+    assert listing(res / "fixes") == {"settings.ini", "font-LICENSE.txt", "ddraw.base.ini"}
+    assert listing(package / "licenses") >= {"cncddraw.txt", "mingw-w64-runtime.txt", "pl_mpeg.txt"}
+    assert (builder.out / "Demo Game-windows.zip").is_file()
 
 
 def test_pl_mpeg_licence_goes_with_the_players(builder, wine):

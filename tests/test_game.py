@@ -89,9 +89,10 @@ def test_load_keeps_every_field(game):
     assert game.inputs[2].identify == [FileCheck("A.DAT", 1, None, "DEMO1")]
 
 
-def test_load_rejects_unknown_family(tmp_path):
-    with pytest.raises(ValueError, match="game.json.*family.*amiga"):
-        load(tmp_path, lambda s: s.update(family="amiga"))
+@pytest.mark.parametrize("family", ["amiga", "native"])  # native.py runs the Wine games of Windows
+def test_load_rejects_unknown_family(tmp_path, family):
+    with pytest.raises(ValueError, match=f"game.json.*family.*{family}"):
+        load(tmp_path, lambda s: s.update(family=family))
 
 
 def test_load_rejects_unknown_system(tmp_path):

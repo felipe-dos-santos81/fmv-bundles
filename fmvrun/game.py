@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import UnionType
 from typing import BinaryIO, get_origin
 
-FAMILIES = {"scummvm", "dosbox", "wine", "native"}
+FAMILIES = {"scummvm", "dosbox", "wine"}
 SYSTEMS = {"macos", "linux", "windows"}
 FORMS = {"folder", "gog-installer", "images"}
 

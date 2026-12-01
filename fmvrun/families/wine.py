@@ -1,4 +1,3 @@
-import configparser
 import hashlib
 import json
 import os
@@ -9,17 +8,15 @@ from pathlib import Path
 
 from fmvrun.dialog import notify_preparing
 from fmvrun.families import GameNotStarted, Launch
-from fmvrun.game import resolve
+from fmvrun.families.native import place_files
 from fmvrun.paths import system
-from fmvrun.prepare import Prepared, _copy, _remove, inside
+from fmvrun.prepare import Prepared, _copy, _remove
 
 NO_PROMPTS = "mscoree,mshtml=;winemenubuilder.exe="  # without it a new prefix stops to offer Wine Mono
 
 NO_ROSETTA = """\
 This game needs Rosetta. Run this in Terminal and start the game again:
 softwareupdate --install-rosetta"""
-
-ALWAYS = ("windowed", "fullscreen", "devmode")  # lines of ddraw.base.ini that a game cannot change
 
 
 def _clean_environment():
@@ -107,33 +104,9 @@ def _set_links(p, bottle):
             label.write_text(config["cd_label"], encoding="utf-8")
 
 
-def _write_ddraw_ini(target, res):
-    ini = configparser.ConfigParser(interpolation=None, default_section="")
-    ini.optionxform = str
-    ini.read_string((res / "fixes" / "ddraw.base.ini").read_text(encoding="utf-8"))
-    always = {key: ini["ddraw"][key] for key in ALWAYS}
-    ini.read(res / "fixes" / "ddraw.ini", encoding="utf-8")  # the game's own lines, if it has any
-    for section in ini.sections():  # cnc-ddraw ignores the case, and prefers the section of the program
-        for key in ini.options(section):
-            if key.lower() in ALWAYS:
-                ini.remove_option(section, key)
-    ini["ddraw"].update(always)
-    _remove(target)
-    with target.open("w", encoding="utf-8") as f:
-        ini.write(f, space_around_delimiters=False)
-
-
 def _add_files(p, res, bottle):
-    def target(rel):
-        path = inside(p.work, rel)
-        return resolve(p.work, rel) or path
-
-    config = p.game.family_config
-    for name, rel in config.get("dlls", {}).items():
-        _copy(res / "shims" / name, target(rel))
-        if Path(rel).name.lower() == "ddraw.dll":
-            _write_ddraw_ini(target(Path(rel).with_name("ddraw.ini").as_posix()), res)
-    if config.get("wow64cpu") and system() == "macos":
+    place_files(p, res)
+    if p.game.family_config.get("wow64cpu") and system() == "macos":
         _copy(res / "shims" / "wow64cpu.dll", bottle / "drive_c" / "windows" / "system32" / "wow64cpu.dll")
 
 

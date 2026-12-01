@@ -79,8 +79,7 @@ def uses_cncddraw(game):
 
 
 def needed_runtimes(game, system):
-    direct = game.family == "native" or (game.family, system) == ("wine", "windows")
-    needed = [] if direct else [game.family]
+    needed = [] if (game.family, system) == ("wine", "windows") else [game.family]
     if any(form.form == "gog-installer" for form in game.inputs):
         needed.append("innoextract")
     if any("unshield" in step for form in game.inputs for step in form.assemble):
@@ -261,6 +260,9 @@ def build(game, system, runtimes, shims, launcher, out):
     shutil.copy(GAMES / game.id / "game.json", res)
     shutil.copytree(GAMES / game.id / "fixes", res / "fixes", ignore=shutil.ignore_patterns("__pycache__", "*.orig"))
     copy_shared_fixes(game, res)
+    if system == "windows":  # opened by a player, one would change other programs
+        for fragment in (res / "fixes").rglob("*.reg"):
+            fragment.unlink()
     for name, folder in runtimes.items():
         copy_tree(folder, res / FOLDERS[name])
     check_programs(runtimes, system, res)
