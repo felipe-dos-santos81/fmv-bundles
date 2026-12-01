@@ -1,0 +1,4 @@
+LIBRARY wsjrplay.dll
+EXPORTS
+DllGetClassObject PRIVATE
+DllCanUnloadNow PRIVATE
