@@ -133,7 +133,10 @@ def _run(argv):
         else:
             game = load_game(resource_dir() / "game.json")
             title = game.name
-            with locked(state_dir(game.state_name)):
+            state = state_dir(game.state_name)
+            if game.family == "wine":
+                wine.check_state(state)
+            with locked(state):
                 _prepare_and_launch(game, args)
             return 0
     except (NoGameFound, WrongEdition) as e:

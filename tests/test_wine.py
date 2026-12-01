@@ -45,6 +45,7 @@ FAKE_WINE = r"""#!/bin/sh
 printf '%%s\n' "$(basename "$0") $*|$WINEPREFIX|$WINEDLLOVERRIDES|$WINEDEBUG|$PWD" >> '%s'
 echo "output of $1"
 [ "$1" = "$FAKE_FAIL" ] && exit 3
+[ "$1" = -k0 ] && [ -z "$FAKE_RUNNING" ] && exit 1
 if [ "$1" = wineboot ]; then
   mkdir -p "$WINEPREFIX/dosdevices" "$WINEPREFIX/drive_c/windows/system32"
   ln -s / "$WINEPREFIX/dosdevices/d:"
@@ -67,7 +68,7 @@ def package(env, monkeypatch, tmp_path):
     monkeypatch.setenv("FMVRUN_RESOURCES", str(env.res))
     monkeypatch.setenv("FMVRUN_NO_DIALOG", "1")
     monkeypatch.setenv("FMVRUN_MESSAGE_FILE", str(tmp_path / "messages"))
-    for name in ("FAKE_FAIL", "FAKE_WAIT"):
+    for name in ("FAKE_FAIL", "FAKE_WAIT", "FAKE_RUNNING"):
         monkeypatch.delenv(name, raising=False)
     (env.game_dir / "A.EXE").unlink()
     put(env.game_dir / "MDM" / "MDM.exe", b"OLD!")
@@ -152,6 +153,19 @@ def change_wine(package):
 
 def forget(package):
     (package.bottle / ".fmv-ready").write_bytes(b"\xff")
+
+
+def test_a_running_game_is_not_ended(package, monkeypatch):  # its launcher was killed, so nothing holds the lock
+    run(package)
+    save = put(package.bottle / "drive_c/KEEP.SAV", b"save")
+    change_fragment(package)
+    monkeypatch.setenv("FAKE_RUNNING", "1")
+    assert main([]) == 4
+    assert "still running" in package.messages() and "wineserver -k" not in programs(package)
+    assert save.read_bytes() == b"save" and (package.bottle / ".fmv-ready").is_file()
+    monkeypatch.delenv("FAKE_RUNNING")
+    run(package)
+    assert not save.exists() and "wineserver -k" not in programs(package)
 
 
 @pytest.mark.parametrize("change", [change_fragment, change_list, change_wine, forget])
@@ -287,8 +301,9 @@ def test_a_state_folder_that_links_to_another_one_is_refused(package, tmp_path):
     package.state.parent.mkdir(parents=True)
     package.state.symlink_to(tmp_path / "Black Dahlia")
     assert main([]) == 4
-    assert str(save.parents[1]) in package.messages()
+    assert str(save.parents[2]) in package.messages()
     assert save.read_bytes() == b"save" and package.calls() == []
+    assert os.listdir(save.parents[2]) == ["bottle"]  # it is refused before anything is written
 
 
 @pytest.mark.parametrize("name", ["Demo", "Demo (fmv-bundles) 2", "(fmv-bundles)", "Demo(fmv-bundles)"])
@@ -296,7 +311,7 @@ def test_a_prefix_in_another_state_folder_is_never_deleted(package, name):
     use(package, replace(WINE, state_name=name))
     save = put(paths.state_dir(name) / "bottle" / "drive_c" / "KEEP.SAV", b"save")
     assert main([]) == 4
-    assert str(save.parents[1]) in package.messages()
+    assert str(save.parents[2]) in package.messages()
     assert save.read_bytes() == b"save" and package.calls() == []
 
 
@@ -485,6 +500,9 @@ def test_ddraw_ini_with_lines_of_the_game(package):
     "[DDraw]\nwindowed=false\nfullscreen=true\ndevmode=false\n",
     "[MDM]\nwindowed=false\nfullscreen=true\ndevmode=false\n",  # cnc-ddraw prefers the section of the program
     "[DEFAULT]\nwindowed=false\nfullscreen=true\ndevmode=false\n",
+    "[ddraw]\nrenderer=auto\n windowed=false\n\tfullscreen=true\n  devmode=false\n",
+    " [ddraw]\n renderer=auto\n\n  windowed=false\n  fullscreen=true\n  devmode=false\n",
+    "[MDM]\nmaxfps=1\n windowed=false\n fullscreen=true\n devmode=false\n",
 ])
 def test_a_game_cannot_leave_the_window_or_lock_the_mouse(package, text):
     put(package.res / "fixes" / "ddraw.ini", text.encode())
